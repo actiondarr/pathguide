@@ -38,6 +38,10 @@ class OutdoorRecorder {
   double get distance => _distance;
   double? get speed => _speed;
   double? get accuracy => _lastFix?.accuracy;
+  OutdoorPoint? get currentPosition => _lastFix;
+  Iterable<Iterable<Coordinate>> get recordedSegments =>
+      _segments.map((segment) => segment.map((point) => point.coordinate));
+  Iterable<OutdoorMark> get marks => _marks;
   int get pointCount => _points;
   int get markCount => _marks.length;
   bool get manuallyPaused => _state == OutdoorRecordingState.paused;
