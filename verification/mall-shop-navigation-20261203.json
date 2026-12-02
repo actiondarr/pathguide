@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-03",
+  "sourceBaseline": "332820b",
+  "developmentHost": "macOS",
+  "flutter": "3.47.5",
+  "dart": "3.13.4",
+  "verification": {
+    "flutter analyze --no-pub": "passed",
+    "flutter test --no-pub": {
+      "passed": 660,
+      "skipped": 7,
+      "newMallTests": 14
+    },
+    "flutter build ios --simulator --no-pub": "passed"
+  },
+  "covered": [
+    "Flutter recording UI, OCR suggestion and review, two entrances, encrypted save, app reopen and two routes from the same start",
+    "Shared shortest directed routes, missing reverse link, alternate floor coverage, persisted closure and idempotent retry",
+    "Stationary branch view, repeated frames, step-only observations, competing branches and stale turn evidence",
+    "Off-route movement with and without a connected detour",
+    "Approach preview and at-junction announcements through the Flutter accessibility channel",
+    "Distant sign suppression, verified door and side, fresh entrance recheck and end of guidance"
+  ],
+  "fieldAcceptance": {
+    "status": "pending",
+    "device": "iPhone 15 Pro Max",
+    "setup": "VoiceOver enabled, phone mounted centrally on the chest, rear camera facing forward",
+    "checks": [
+      "Record and reopen two shops on a shared fork using the same phone",
+      "Distinguish stationarily looking into a branch from walking into it",
+      "Measure whether the prepare and turn announcements are audible before choosing an exit",
+      "Confirm arrival only outside the actual entrance, with the correct side"
+    ]
+  }
+}

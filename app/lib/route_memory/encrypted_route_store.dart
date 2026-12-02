@@ -26,6 +26,7 @@ class DeviceRouteKeyVault implements RouteKeyVault {
   DeviceRouteKeyVault.learning() : _key = 'pathguide.route_learning.aes.v1';
   DeviceRouteKeyVault.outdoor() : _key = 'pathguide.outdoor_routes.aes.v1';
   DeviceRouteKeyVault.feedback() : _key = 'pathguide.feedback.aes.v1';
+  DeviceRouteKeyVault.mall() : _key = 'pathguide.mall_routes.aes.v1';
   final String _key;
   Future<void> deleteProbeKey() async {
     if (_key != _probeKey) throw StateError('Not a probe vault');
@@ -111,14 +112,16 @@ class EncryptedRouteStore {
     RouteKeyVault? vault,
     RouteFilePolicy? filePolicy,
     bool outdoor = false,
+    bool mall = false,
     RouteStoreLimits? limits,
     Future<void> Function(String)? checkpoint,
   }) async {
     try {
+      if (outdoor && mall) throw ArgumentError('Conflicting route stores');
       final policy =
           filePolicy ??
           (root == null && Platform.isIOS
-              ? await RouteFilePolicy.open(outdoor: outdoor)
+              ? await RouteFilePolicy.open(outdoor: outdoor, mall: mall)
               : null);
       final base =
           root ??
@@ -128,12 +131,20 @@ class EncryptedRouteStore {
       final dir =
           policy?.directory ??
           await Directory(
-            '${base.path}/${outdoor ? 'outdoor_routes_v1' : 'route_memory_v1'}',
+            '${base.path}/${mall
+                ? 'mall_routes_v1'
+                : outdoor
+                ? 'outdoor_routes_v1'
+                : 'route_memory_v1'}',
           ).create(recursive: true);
       return EncryptedRouteStore._(
         Directory(await dir.resolveSymbolicLinks()),
         vault ??
-            (outdoor ? DeviceRouteKeyVault.outdoor() : DeviceRouteKeyVault()),
+            (mall
+                ? DeviceRouteKeyVault.mall()
+                : outdoor
+                ? DeviceRouteKeyVault.outdoor()
+                : DeviceRouteKeyVault()),
         limits ??
             (outdoor
                 ? const RouteStoreLimits(documentBytes: 512 * 1024)
