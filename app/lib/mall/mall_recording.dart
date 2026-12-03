@@ -15,8 +15,9 @@ class MallCapture {
   final LandmarkAnalysis analysis;
   final DateTime capturedAt;
 
-  Iterable<String> get recognizedLabels =>
-      analysis.text.map((line) => line.trim()).where(MallMap.validLabel);
+  late final List<String> recognizedLabels = List.unmodifiable(
+    analysis.text.map((line) => line.trim()).where(MallMap.validLabel).toSet(),
+  );
 
   CapturedRouteView reference(String ownerId, String viewId) =>
       CapturedRouteView(
@@ -53,8 +54,11 @@ class MallSignDraft {
   final MallCapture capture;
   String? _segmentId;
   int? _order;
+  String? _confirmedName;
 
-  String get suggestion => capture.recognizedLabels.firstOrNull ?? '';
+  String? get confirmedName => _confirmedName;
+  String get suggestion =>
+      _confirmedName ?? capture.recognizedLabels.firstOrNull ?? '';
 }
 
 class MallSavedMap {
@@ -351,6 +355,14 @@ class MallRecording {
     _pendingSigns[sign.id] = sign;
     if (_direction != null) _segmentSigns.add(sign);
     return sign;
+  }
+
+  void confirmSignName(String signId, String name) {
+    final sign = _pendingSigns[signId];
+    if (sign == null || !MallMap.validLabel(name)) {
+      throw const FormatException('Check the sign name');
+    }
+    sign._confirmedName = name;
   }
 
   void reviewSign(String signId, String? name) {
