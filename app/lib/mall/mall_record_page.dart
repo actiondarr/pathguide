@@ -324,196 +324,221 @@ class _MallRecordPageState extends State<MallRecordPage> {
         : OutlinedButton(onPressed: onPressed, child: child);
   }
 
-  List<Widget> _recording() {
+  Future<void> _captureApproach() => _act(() async {
+    final image = await _takePhoto();
+    if (image != null &&
+        mounted &&
+        _camera.running &&
+        draft.direction != null) {
+      draft.recordApproach(image);
+    }
+  });
+
+  Future<void> _moreRecordingActions() async {
     final incoming = draft.incomingId;
-    final hasRecordedPosition = draft.approaches.isNotEmpty;
+    final direction = draft.direction;
+    final actions = <(String, String, FutureOr<void> Function())>[
+      if (incoming != null) ('拍沿路店招', 'Photograph a sign', _photographSign),
+      if (draft.hasApproach)
+        ('重拍沿路相', 'Retake approach photo', _captureApproach),
+      if (direction != null)
+        ('取消呢段', 'Discard this passage', () => _act(draft.cancelSegment)),
+      if (direction == null) ...[
+        if (incoming != null)
+          ('由已錄位置繼續', 'Continue from a recorded position', _continueFrom),
+        ('加起點', 'Add starting point', () => _point(_PointKind.start)),
+      ],
+    ];
+    final choice = await showDialog<FutureOr<void> Function()>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(t('更多操作', 'More actions')),
+        children: [
+          for (final (zh, en, action) in actions)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, action),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              child: Text(t(zh, en)),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('返回錄路', 'Back to recording')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        _busy ||
+        !_camera.running ||
+        incoming != draft.incomingId ||
+        direction != draft.direction ||
+        choice == null) {
+      return;
+    }
+    await choice();
+  }
+
+  Widget _nextStep(String zh, String en) => Semantics(
+    liveRegion: true,
+    child: Text(t(zh, en), style: Theme.of(context).textTheme.titleMedium),
+  );
+
+  Widget _chooseDirection() => Row(
+    spacing: 8,
+    children: [
+      for (final (direction, zh, en) in _directionButtons)
+        Expanded(
+          child: OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => _act(() => draft.beginSegment(direction)),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            ),
+            child: Text(
+              t(zh, en),
+              textAlign: TextAlign.center,
+              semanticsLabel: mallDirection(settings, direction),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  List<Widget> _recordingStep() {
+    final incoming = draft.incomingId;
+    final direction = draft.direction;
+    if (incoming == null) {
+      if (draft.approaches.isEmpty) {
+        return [
+          _nextStep(
+            '企喺出發點，對準易認嘅固定景物。',
+            'At the starting point, aim at a fixed landmark you can recognise.',
+          ),
+          _button(
+            '拍起點',
+            'Photograph start',
+            () => _point(_PointKind.start),
+            filled: true,
+          ),
+        ];
+      }
+      return [
+        _nextStep(
+          '返到已錄位置，手機朝返錄路時嘅方向。',
+          'Return to a recorded position and face the way you did when recording it.',
+        ),
+        _button(
+          '由已錄位置繼續',
+          'Continue from a recorded position',
+          _continueFrom,
+          filled: true,
+        ),
+      ];
+    }
+    final name = draft.node(incoming)!.name;
+    return [
+      Text(t('已記低 $name', 'Recorded $name')),
+      if (direction == null) ...[
+        _nextStep('揀下一段要行嘅方向。', 'Choose the direction for the next passage.'),
+        _chooseDirection(),
+        if (draft.connectionsToVerify.isNotEmpty)
+          _button('接駁已錄走廊', 'Connect to a recorded passage', _connect),
+      ] else ...[
+        Text(
+          t(
+            '錄製方向 ${mallDirection(settings, direction)}',
+            'Recording direction: ${mallDirection(settings, direction)}',
+          ),
+        ),
+        if (draft.hasApproach) ...[
+          _nextStep(
+            '沿路相已拍。到分叉或店門外，保持行近時嘅方向再拍。',
+            'Approach photo taken. At the junction or outside the entrance, keep facing the way you approached.',
+          ),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: _button(
+                  '拍分叉',
+                  'Photograph junction',
+                  () => _point(_PointKind.waypoint),
+                  filled: true,
+                ),
+              ),
+              Expanded(
+                child: _button(
+                  '拍店門',
+                  'Photograph entrance',
+                  () => _point(_PointKind.door),
+                  filled: true,
+                ),
+              ),
+            ],
+          ),
+        ] else ...[
+          _nextStep(
+            '離分叉或店門仲有幾步時，對準前方拍沿路相。',
+            'A few steps before the junction or entrance, photograph the view ahead.',
+          ),
+          _button(
+            '拍沿路相',
+            'Take approach photo',
+            _captureApproach,
+            filled: true,
+          ),
+        ],
+      ],
+    ];
+  }
+
+  List<Widget> _recording() {
     final cameraBusy =
         _camera.status == RouteCaptureStatus.starting ||
         _camera.status == RouteCaptureStatus.stopping;
     final cameraStatus = mallCameraStatus(settings, _camera.status);
     return [
       Text(
-        t(
-          '${draft.name} · ${draft.floor.label}',
-          '${draft.name} · ${draft.floor.label}',
-        ),
+        '${draft.name} · ${draft.floor.label}',
         style: Theme.of(context).textTheme.titleLarge,
       ),
-      if (cameraStatus != null) Text(cameraStatus),
+      if (cameraStatus != null)
+        Semantics(liveRegion: true, child: Text(cameraStatus)),
       if (_camera.running) ...[
         MallPreview(
           key: const ValueKey('mall-record-preview'),
           builder: widget.previewBuilder,
         ),
-        if (incoming != null)
-          Text(
-            t(
-              '已核實位置 ${draft.node(incoming)!.name}',
-              'Verified position ${draft.node(incoming)!.name}',
-            ),
-          ),
-        if (draft.direction == null) ...[
-          if (incoming == null) ...[
-            Text(
-              hasRecordedPosition
-                  ? t(
-                      '返到已錄位置，手機朝返上次拍攝嘅方向，再揀由嗰度繼續。',
-                      'Return to a recorded position and face the direction shown in its photo, then continue from there.',
-                    )
-                  : t(
-                      '企喺出發位置，將後鏡頭對準容易認返嘅固定景物，再拍攝起點。',
-                      'Stand where the route begins, aim the rear camera at a fixed landmark you can recognise later, then photograph the start.',
-                    ),
-            ),
-            if (!hasRecordedPosition)
-              _button(
-                '拍攝起點',
-                'Photograph start',
-                () => _point(_PointKind.start),
-                filled: true,
-              ),
-          ],
-          if (incoming == null && hasRecordedPosition)
-            _button(
-              '由已錄位置繼續',
-              'Continue from a recorded position',
-              _continueFrom,
-              filled: true,
-            ),
-          if (incoming != null) ...[
-            if (draft.connectionsToVerify.isNotEmpty)
-              _button(
-                '核實接往已錄走廊嘅出口',
-                'Verify a turn onto a recorded passage',
-                _connect,
-              ),
-            Text(
-              t(
-                '喺實際分叉或起步位置，揀呢段要行嘅方向。',
-                'At the actual junction or start, choose the direction you will walk.',
-              ),
-            ),
-            Row(
-              spacing: 8,
-              children: [
-                for (final (direction, zh, en) in _directionButtons)
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _act(() => draft.beginSegment(direction)),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 8,
-                        ),
-                      ),
-                      child: Text(
-                        t(zh, en),
-                        textAlign: TextAlign.center,
-                        semanticsLabel: mallDirection(settings, direction),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ] else ...[
-          Text(
-            t(
-              '錄製方向 ${mallDirection(settings, draft.direction!)}',
-              'Recording direction: ${mallDirection(settings, draft.direction!)}',
-            ),
-          ),
-          if (!draft.hasApproach)
-            Text(
-              t(
-                '行到離下一個轉位或店門仲有幾步時，對準固定路標記一張。',
-                'A few steps before the next junction or door, capture a fixed landmark.',
-              ),
-            ),
-          _button(
-            draft.hasApproach ? '重拍沿路畫面' : '記低沿路畫面',
-            draft.hasApproach
-                ? 'Retake approach view'
-                : 'Capture approach view',
-            () => _act(() async {
-              final image = await _takePhoto();
-              if (image != null && mounted) draft.recordApproach(image);
-            }),
-          ),
-          if (draft.hasApproach) ...[
-            Text(
-              t(
-                '企喺實際分叉或店門外，手機保持行近時嘅方向，再拍攝。',
-                'Stand at the junction or outside the entrance. Keep the camera facing in the direction you approached, then take the photo.',
-              ),
-            ),
-            _button(
-              '拍攝分叉或接駁位置',
-              'Photograph junction or connection',
-              () => _point(_PointKind.waypoint),
-            ),
-            _button(
-              '拍攝店門並讀店名',
-              'Photograph entrance and read shop name',
-              () => _point(_PointKind.door),
-              filled: true,
-            ),
-          ],
-          _button(
-            '取消未完成路段',
-            'Discard unfinished segment',
-            () => _act(draft.cancelSegment),
-          ),
-        ],
-        if (incoming != null)
-          _button(
-            '拍店招並讀店名',
-            'Photograph sign and read shop name',
-            _photographSign,
-          ),
-        if (incoming != null && draft.direction == null)
-          _button(
-            '由已錄位置繼續',
-            'Continue from a recorded position',
-            _continueFrom,
-          ),
-        if (hasRecordedPosition && draft.direction == null)
-          _button(
-            '拍攝另一個起點',
-            'Photograph another start',
-            () => _point(_PointKind.start),
-          ),
-        _button(
-          '暫停相機',
-          'Pause camera',
-          () => _camera.stop(reason: RouteCaptureStatus.paused),
-        ),
+        ..._recordingStep(),
       ] else if (_camera.status == RouteCaptureStatus.stopUnconfirmed)
-        _button('重試停止相機', 'Retry stopping camera', _camera.stop)
-      else
+        _button('重試停止相機', 'Retry stopping camera', _camera.stop, filled: true)
+      else if (!cameraBusy)
         _button(
           '開啟錄路相機',
           'Start recording camera',
-          cameraBusy || !_camera.supported
+          !_camera.supported
               ? null
               : () => _camera.start(draft.id, draft.baseRevision + 1),
           filled: true,
         ),
-      _button(
-        '覆核店招及儲存',
-        'Review signs and save',
-        !cameraBusy && draft.hasStart && draft.direction == null
-            ? () => _act(() async {
-                if (await _camera.stop() && mounted) {
-                  setState(() => _reviewing = true);
-                }
-              })
-            : null,
-        filled: true,
-      ),
+      if (!cameraBusy && draft.hasStart && draft.direction == null)
+        _button(
+          '完成錄路',
+          'Finish recording',
+          () => _act(() async {
+            if (await _camera.stop() && mounted) {
+              setState(() => _reviewing = true);
+            }
+          }),
+        ),
+      if (_camera.running && draft.approaches.isNotEmpty)
+        TextButton.icon(
+          onPressed: _busy ? null : _moreRecordingActions,
+          icon: const Icon(Icons.more_horiz),
+          label: Text(t('更多操作', 'More actions')),
+        ),
     ];
   }
 
@@ -598,6 +623,16 @@ class _MallRecordPageState extends State<MallRecordPage> {
             _reviewing ? 'Review shop signs' : 'Record mall map',
           ),
         ),
+        actions: [
+          if (!_reviewing && _camera.running)
+            IconButton(
+              tooltip: t('暫停相機', 'Pause camera'),
+              onPressed: _busy
+                  ? null
+                  : () => _camera.stop(reason: RouteCaptureStatus.paused),
+              icon: const Icon(Icons.pause_circle_outline),
+            ),
+        ],
       ),
       body: SafeArea(
         child: ListView(
@@ -609,7 +644,14 @@ class _MallRecordPageState extends State<MallRecordPage> {
             ),
             if (_notice != null)
               Semantics(liveRegion: true, child: Text(_notice!)),
-            ...(_reviewing ? _review() : _recording()),
+            if (_reviewing)
+              ..._review()
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: _recording(),
+              ),
           ],
         ),
       ),
@@ -701,7 +743,7 @@ class _PointDialogState extends State<_PointDialog> {
     return AlertDialog(
       title: Text(switch (widget.kind) {
         _PointKind.start => t('確認起點', 'Confirm starting point'),
-        _PointKind.waypoint => t('確認分叉或接駁位置', 'Confirm junction or connection'),
+        _PointKind.waypoint => t('確認分叉', 'Confirm junction'),
         _PointKind.door => t('確認店名同入口', 'Confirm shop name and entrance'),
       }),
       scrollable: true,
