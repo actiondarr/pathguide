@@ -6,6 +6,7 @@ import '../route_memory/route_observation_source.dart';
 import '../route_memory/route_package.dart';
 import '../settings/app_settings.dart';
 import 'mall_camera.dart';
+import 'mall_entrance_alignment.dart';
 import 'mall_map.dart';
 import 'mall_recording.dart';
 import 'mall_store.dart';
@@ -40,14 +41,26 @@ typedef _PointEntry = ({
 
 class _MallRecordPageState extends State<MallRecordPage> {
   late final _camera = MallCamera()..addListener(_changed);
-  bool _busy = false, _reviewing = false;
+  bool _busy = false, _reviewing = false, _wasRunning = false;
   String? _notice;
   MallRecording get draft => widget.recording;
   AppSettings get settings => widget.settings;
   String t(String zh, String en) => mallText(settings, zh, en);
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_wasRunning && !_camera.running) {
+      final unfinished = draft.direction != null;
+      draft.interruptCapture();
+      if (unfinished) {
+        _notice = t(
+          '相機已停，未完成路段已取消。請返到已錄位置重新核實面向。',
+          'Camera stopped. The unfinished passage was discarded. Return to a recorded position and verify your facing.',
+        );
+      }
+    }
+    _wasRunning = _camera.running;
+    setState(() {});
   }
 
   @override
@@ -80,8 +93,8 @@ class _MallRecordPageState extends State<MallRecordPage> {
     } on FormatException catch (failure) {
       _notice = switch (failure.message) {
         'Mall reference limit' => t(
-          '已達參考相片上限，請先儲存路網。',
-          'The map has reached its reference limit. Save it first.',
+          '呢個商場已達參考相片上限，可以儲存已錄路段。',
+          'This mall has reached its reference limit. You can save the recorded passages.',
         ),
         'Check the shop name and unit' => t(
           '請核對店名。同層同名店舖要填舖號或者附近路標。',
@@ -115,6 +128,17 @@ class _MallRecordPageState extends State<MallRecordPage> {
           existingNodeId: values.existingNodeId,
         );
       } else {
+        if (kind == _PointKind.door) {
+          final layout = await MallEntranceAlignment.decode(image.frame.bytes);
+          if (!mounted || !_camera.running || !draft.hasApproach) return;
+          if (!layout.matches(layout)) {
+            _notice = t(
+              '門外畫面未能分辨左右。企喺實際停靠點，保持來向，將有分別嘅固定景物一併影入畫面再拍。',
+              'The entrance view cannot distinguish facing. At the stopping point, keep the approach direction and include distinctive fixed features on both sides.',
+            );
+            return;
+          }
+        }
         draft.finishSegment(
           name: values.name,
           capture: image,
@@ -173,6 +197,38 @@ class _MallRecordPageState extends State<MallRecordPage> {
     }
   }
 
+  Future<void> _connect() async {
+    final incoming = draft.incomingId;
+    final choice = await showDialog<(String, MallDirection)>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(
+          t('面向已核實來向，揀現場出口', 'Face the verified direction and choose the exit'),
+        ),
+        children: [
+          for (final edge in draft.connectionsToVerify)
+            for (final direction in MallDirection.values)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, (edge.id, direction)),
+                child: Text(
+                  t(
+                    '${mallDirection(settings, direction)}，接往 ${draft.node(edge.id)!.name}',
+                    '${mallDirection(settings, direction)} to ${draft.node(edge.id)!.name}',
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        !_camera.running ||
+        incoming != draft.incomingId ||
+        choice == null) {
+      return;
+    }
+    await _act(() => draft.verifyConnection(choice.$1, choice.$2));
+  }
+
   Widget _button(
     String zh,
     String en,
@@ -226,6 +282,12 @@ class _MallRecordPageState extends State<MallRecordPage> {
               _continueFrom,
             ),
           if (incoming != null) ...[
+            if (draft.connectionsToVerify.isNotEmpty)
+              _button(
+                '核實接往已錄走廊嘅出口',
+                'Verify a turn onto a recorded passage',
+                _connect,
+              ),
             Text(
               t(
                 '喺實際分叉或起步位置，揀呢段要行嘅方向。',
@@ -538,10 +600,7 @@ class _PointDialogState extends State<_PointDialog> {
                 _start ? t('起點名稱', 'Start name') : t('位置名稱', 'Position name'),
               ),
             if (_start)
-              _field(
-                _facing,
-                t('面向（例如向 KFC）', 'Facing (for example toward KFC)'),
-              ),
+              _field(_facing, t('面向邊個現場地標', 'Landmark you are facing')),
             if (_door) ...[
               if (shops.isNotEmpty)
                 DropdownButtonFormField<String>(

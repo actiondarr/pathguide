@@ -210,16 +210,55 @@ enum RouteKeyframeEncoder {
   }
 }
 
+/// Sample times use the same host clock as the camera. Gaps and motion break
+/// the interval, and a frame can only use observations at or before exposure.
+struct MallStillnessWindow {
+  private var lastTime: Double?
+  private var quietSince: Double?
+  private var samples: [(time: Double, quiet: Bool)] = []
+
+  mutating func add(time: Double, accelerationSquared: Double, rotationSquared: Double) {
+    guard time.isFinite, time >= 0, lastTime.map({ time > $0 }) ?? true else { return }
+    if let lastTime, time - lastTime > 0.3 { quietSince = nil }
+    lastTime = time
+    // Engineering thresholds for the chest-mounted pilot.
+    let quiet = (0..<(0.04 * 0.04)).contains(accelerationSquared)
+      && (0..<(0.1 * 0.1)).contains(rotationSquared)
+    quietSince = quiet ? (quietSince ?? time) : nil
+    samples.append((time, quietSince.map { time - $0 >= 1.5 } ?? false))
+    if samples.count > 30 { samples.removeFirst() }
+  }
+
+  func stationarySample(at captured: Double) -> Double? {
+    guard let sample = samples.last(where: { $0.time <= captured }),
+      captured - sample.time <= 0.3, sample.quiet else { return nil }
+    return sample.time
+  }
+}
+
 /// Cumulative steps from this explicitly started session. The last few
 /// samples are timestamped on the same host clock as the camera frames.
 private final class RouteWalkingSamples {
   private let pedometer = CMPedometer()
+  private let motion = CMMotionManager()
+  private var stillness = MallStillnessWindow()
   private let started = CMClockGetTime(CMClockGetHostTimeClock()).seconds
   private var samples: [(time: Double, steps: Int)] = []
   private var active = true
 
   init() {
     guard CMPedometer.isStepCountingAvailable() else { return }
+    if motion.isDeviceMotionAvailable {
+      motion.deviceMotionUpdateInterval = 0.1
+      motion.startDeviceMotionUpdates(to: .main) { [weak self] value, _ in
+        guard let self, self.active, let value else { return }
+        let t = value.timestamp, a = value.userAcceleration, r = value.rotationRate
+        guard t >= self.started else { return }
+        self.stillness.add(time: t,
+          accelerationSquared: a.x * a.x + a.y * a.y + a.z * a.z,
+          rotationSquared: r.x * r.x + r.y * r.y + r.z * r.z)
+      }
+    }
     pedometer.startUpdates(from: Date()) { [weak self] data, _ in
       guard let data else { return }
       let delay = Date().timeIntervalSince(data.endDate)
@@ -252,9 +291,15 @@ private final class RouteWalkingSamples {
     return samples.isEmpty && captured - started <= 4 ? 0 : nil
   }
 
+  func stationarySample(at captured: Double) -> Double? {
+    status == "available" ? stillness.stationarySample(at: captured) : nil
+  }
+
   func stop() {
     active = false
     samples.removeAll()
+    motion.stopDeviceMotionUpdates()
+    stillness = MallStillnessWindow()
     pedometer.stopUpdates()
   }
 }
@@ -533,6 +578,7 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         if let walking = self.walking, let captured = header["capturedHostSeconds"] as? Double {
           header["walkingStatus"] = walking.status
           if let steps = walking.steps(at: captured) { header["walkingSteps"] = steps }
+          if let time = walking.stationarySample(at: captured) { header["stationaryHostSeconds"] = time }
         }
         guard case .success(let value) = encoded, !value.data.isEmpty,
           value.data.count <= RouteKeyframeEncoder.maxBytes, value.width > 0, value.height > 0,

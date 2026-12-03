@@ -48,6 +48,8 @@ class MallSignDraft {
   MallSignDraft._(this.id, this.nodeId, this.capture);
   final String id, nodeId;
   final MallCapture capture;
+  String? _segmentId;
+  int? _order;
 
   String get suggestion =>
       capture.analysis.text
@@ -111,6 +113,7 @@ class MallRecording {
   final List<CapturedRouteView> _views;
   final Map<String, Uint8List> _media;
   final _pendingSigns = <String, MallSignDraft>{};
+  final _segmentSigns = <MallSignDraft>[];
   String? _incomingId;
   MallDirection? _direction;
   MallCapture? _approach;
@@ -215,6 +218,27 @@ class MallRecording {
     _incomingId = incomingId;
   }
 
+  Iterable<MallSegment> get connectionsToVerify => _segments.values.where(
+    (edge) =>
+        _direction == null &&
+        !edge.blocked &&
+        _incomingId != null &&
+        edge.fromId == node(_incomingId!)?.id &&
+        !_turns.containsKey((incomingId: _incomingId!, outgoingId: edge.id)),
+  );
+
+  void verifyConnection(String outgoingId, MallDirection direction) {
+    if (!connectionsToVerify.any((edge) => edge.id == outgoingId)) {
+      throw const FormatException('Invalid connection');
+    }
+    _turns[(incomingId: _incomingId!, outgoingId: outgoingId)] = direction;
+  }
+
+  void interruptCapture() {
+    cancelSegment();
+    _incomingId = null;
+  }
+
   void beginSegment(MallDirection direction) {
     if (_incomingId == null || _direction != null) {
       throw const FormatException('Choose a verified start or arrival');
@@ -233,6 +257,7 @@ class MallRecording {
   void cancelSegment() {
     _direction = null;
     _approach = null;
+    _segmentSigns.clear();
   }
 
   MallSegment finishSegment({
@@ -246,6 +271,20 @@ class MallRecording {
     final approach = _approach;
     if (incoming == null || direction == null || approach == null) {
       throw const FormatException('Missing direction or approach');
+    }
+    final before = approach.frame.observation,
+        after = capture.frame.observation;
+    if ([
+          'session',
+          'generation',
+          'clockEpoch',
+          'routeId',
+          'routeVersion',
+        ].any((key) => before[key] == null || before[key] != after[key]) ||
+        (after['sequence'] as int) <= (before['sequence'] as int) ||
+        (after['capturedHostSeconds'] as num) <=
+            (before['capturedHostSeconds'] as num)) {
+      throw const FormatException('Interrupted segment');
     }
     _ensureRoom(2);
     final from = node(incoming)!;
@@ -293,6 +332,10 @@ class MallRecording {
     if (shop != null) _shops[shop.id] = shop;
     _attach(mid, approach);
     _attach(finish, capture);
+    for (var i = 0; i < _segmentSigns.length; i++) {
+      _segmentSigns[i]._segmentId = edge.id;
+      _segmentSigns[i]._order = i;
+    }
     _incomingId = edge.id;
     cancelSegment();
     return edge;
@@ -304,12 +347,15 @@ class MallRecording {
     _ensureRoom(_direction == null ? 1 : 3);
     final sign = MallSignDraft._(newId(), near.id, capture);
     _pendingSigns[sign.id] = sign;
+    if (_direction != null) _segmentSigns.add(sign);
     return sign;
   }
 
   void reviewSign(String signId, String? name) {
     final draft = _pendingSigns[signId];
-    if (draft == null || (name != null && !MallMap.validLabel(name))) {
+    if (draft == null ||
+        _segmentSigns.contains(draft) ||
+        (name != null && !MallMap.validLabel(name))) {
       throw const FormatException('Check the sign name');
     }
     if (name != null) {
@@ -329,6 +375,8 @@ class MallRecording {
         name,
         newId(),
         shopId: sameName.length == 1 ? sameName.single.id : null,
+        segmentId: draft._segmentId,
+        order: draft._order,
       );
       _signs[sign.id] = sign;
       _attach(draft.capture.reference(sign.id, sign.viewId), draft.capture);

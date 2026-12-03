@@ -35,7 +35,8 @@ class MallGuidancePage extends StatefulWidget {
   State<MallGuidancePage> createState() => _MallGuidancePageState();
 }
 
-class _MallGuidancePageState extends State<MallGuidancePage> {
+class _MallGuidancePageState extends State<MallGuidancePage>
+    with WidgetsBindingObserver {
   late MallSavedMap _saved = widget.saved;
   late final _navigation = MallNavigation(
     _saved.map,
@@ -44,6 +45,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
   );
   late final _camera = MallCamera();
   late final Map<String, Uint8List> _references;
+  late final Map<String, Uint8List> _entranceImages;
   late final FlutterTtsSpeaker _speaker;
   late MallCue _displayCue;
   late Timer _timer;
@@ -57,6 +59,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _displayCue = _navigation.cue;
     final features = {
       for (final view in _saved.views) view.viewId: view.featureSha,
@@ -64,6 +67,14 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
     _references = {
       for (final id in _navigation.referenceIds)
         id: _saved.media[features[id]]!,
+    };
+    final doorViews = {
+      for (final edgeId in shop.entrances.keys)
+        _saved.map.segments[edgeId]!.endViewId,
+    };
+    _entranceImages = {
+      for (final v in _saved.views)
+        if (doorViews.contains(v.viewId)) v.viewId: _saved.media[v.imageSha]!,
     };
     _speaker = FlutterTtsSpeaker(
       cantoneseOnly: settings.language == AppLanguage.chinese,
@@ -79,6 +90,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer.cancel();
     _camera.removeListener(_cameraChanged);
     _camera.dispose();
@@ -88,7 +100,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
   }
 
   Future<void> _start() async {
-    _navigation.seekPosition(restartCamera: true);
+    _navigation.seekPosition(restartCamera: true, now: _camera.now);
     _walkingStatus = null;
     _refresh();
     await _camera.start(_saved.map.id, _saved.version, walking: true);
@@ -97,11 +109,20 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
   void _cameraChanged() {
     if (!mounted) return;
     if (_wasRunning && !_camera.running && !_ending) {
-      _navigation.seekPosition(restartCamera: true);
+      _navigation.cameraPaused();
       _refresh();
     }
     _wasRunning = _camera.running;
     setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        _displayCue.kind == MallCueKind.cameraPaused) {
+      unawaited(_say(_message(_displayCue)));
+    }
   }
 
   Future<void> _poll() async {
@@ -111,7 +132,11 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
     if (_polling) return;
     _polling = true;
     try {
-      final result = await _camera.observe(_references);
+      final result = await _camera.observe(
+        _references,
+        entranceImages: _entranceImages,
+        hasSigns: _navigation.hasSigns,
+      );
       if (!mounted || _ending || !_camera.running || result == null) return;
       if (_walkingStatus != result.walkingStatus) {
         setState(() => _walkingStatus = result.walkingStatus);
@@ -147,12 +172,21 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
   void _refresh() {
     final next = _navigation.cue;
     if (!mounted || next == _displayCue) return;
+    final oldDirection = _displayCue.direction;
     setState(() => _displayCue = next);
     _speechEpoch++;
-    if (next.kind == MallCueKind.checking ||
-        next.kind == MallCueKind.ended ||
-        next.kind == MallCueKind.seeking ||
-        next.kind == MallCueKind.checkingEntrance) {
+    if (oldDirection != null && next.kind == MallCueKind.checking) {
+      unawaited(
+        _say(
+          t(
+            '方向提示已暫停，正核對沿途位置。',
+            'Directions paused while your position is checked.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (next.kind == MallCueKind.checking || next.kind == MallCueKind.ended) {
       if (!MediaQuery.accessibleNavigationOf(context)) {
         unawaited(_speaker.stop());
       }
@@ -167,12 +201,16 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
         ? ''
         : mallDirection(settings, cue.direction!);
     return switch (cue.kind) {
+      MallCueKind.cameraPaused => t(
+        '相機已中斷，方向提示已暫停。請停低，開相機重新辨認位置同面向。',
+        'Camera interrupted. Directions paused. Stop and restart the camera to check your position and facing.',
+      ),
       MallCueKind.seeking =>
         point == null
             ? t('正辨認已揀起點同面向。', 'Checking the selected start and heading.')
             : t(
-                '正重新辨認 $point 嘅位置同面向。',
-                'Checking your position and heading at $point.',
+                '方向提示已暫停，正重新辨認位置同面向。最近確認位置係 $point。',
+                'Directions paused. Checking your position and facing. Last confirmed at $point.',
               ),
       MallCueKind.located => t(
         '已確認 $point。開始去 ${shop.name}。',
@@ -214,8 +252,8 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
         'You have reached the recorded entrance for ${shop.name}. It is ${mallSide(settings, cue.side!)}.',
       ),
       MallCueKind.checkingEntrance => t(
-        '正重新核對店門。',
-        'Checking the shop entrance again.',
+        '請停低，保持行近店門時嘅面向，等候核對入口。',
+        'Stop and stay facing in the direction of approach while the entrance is checked.',
       ),
       MallCueKind.ended => t('導航已結束。', 'Guidance ended.'),
     };
@@ -223,7 +261,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
 
   Future<void> _block(String id) async {
     setState(() => _unsavedClosure = id);
-    _navigation.blockPassage(id);
+    _navigation.blockPassage(id, now: _camera.now);
     _refresh();
     await _saveClosure();
   }
@@ -243,6 +281,8 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
           _saved = saved;
           _unsavedClosure = null;
         });
+        _navigation.updatePassages(saved.map, now: _camera.now);
+        _refresh();
       }
     } catch (_) {
       // The live navigation engine already excludes this passage.
@@ -334,7 +374,7 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
                 else ...[
                   OutlinedButton(
                     onPressed: () {
-                      _navigation.seekPosition();
+                      _navigation.seekPosition(now: _camera.now);
                       _refresh();
                     },
                     child: Text(t('重新辨認位置', 'Recheck position')),
@@ -367,16 +407,22 @@ class _MallGuidancePageState extends State<MallGuidancePage> {
                   onPressed: _camera.supported ? _start : null,
                   child: Text(t('開相機辨認位置', 'Start camera to check position')),
                 ),
-              if (last != null)
-                OutlinedButton(
-                  onPressed: () => _say(
-                    t(
-                      '最近確認位置係 ${last.name}。',
-                      'Last confirmed position was ${last.name}.',
-                    ),
-                  ),
-                  child: Text(t('我喺邊', 'Where am I?')),
+              OutlinedButton(
+                onPressed: () => _say(
+                  [
+                    if (last != null)
+                      t(
+                        '最近確認位置係 ${last.name}。',
+                        'Last confirmed position was ${last.name}.',
+                      )
+                    else
+                      t('暫時未確認你喺邊。', 'Your position has not been confirmed.'),
+                    if (_navigation.visibleSign case final sign?)
+                      t('鏡頭見到店招 $sign。', 'The camera sees the sign $sign.'),
+                  ].join(' '),
                 ),
+                child: Text(t('我喺邊', 'Where am I?')),
+              ),
               if (_unsavedClosure != null) ...[
                 Text(
                   t(

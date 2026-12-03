@@ -27,21 +27,21 @@ class MallStore {
 
   Future<List<RouteLibraryEntry>> list() async => (await _store.list()).routes;
 
-  Future<MallSavedMap> read(RouteLibraryEntry entry) async {
-    final version = entry.activeVersion;
-    if (version == null) throw const RouteStoreFailure(RouteProblem.notFound);
-    final snapshot = await _store.read(entry.id, version: version);
-    final map = snapshot.document.mall;
-    if (map == null || !snapshot.document.compatible) {
-      throw const RouteStoreFailure(RouteProblem.incompatible);
+  Future<MallSavedMap> read(RouteLibraryEntry entry) => _read(entry.id);
+
+  Future<MallSavedMap> _read(String id) async {
+    final state = await _store.readActiveMall(id);
+    final snapshot = state.snapshot;
+    var map = snapshot.document.mall!;
+    for (final passage in state.passages.entries) {
+      map = map.withPassageStatus(passage.key, blocked: passage.value);
     }
-    final media = await _store.readMediaBatch(entry.id, version);
     return MallSavedMap(
       map,
-      version,
-      entry.revision,
+      snapshot.version,
+      state.revision,
       snapshot.document.views,
-      media,
+      state.media,
     );
   }
 
@@ -52,12 +52,26 @@ class MallStore {
     MallSavedMap saved,
     String segmentId, {
     required bool blocked,
-  }) => _save(
-    saved.map.withPassageStatus(segmentId, blocked: blocked),
-    saved.revision,
-    saved.views,
-    saved.media,
-  );
+  }) async {
+    try {
+      await _store.setMallPassageStatus(
+        saved.map.id,
+        segmentId,
+        version: saved.version,
+        expectedRevision: saved.revision,
+        blocked: blocked,
+      );
+    } on RouteStoreFailure catch (error) {
+      if (error.problem != RouteProblem.outcomeUnknown) rethrow;
+      final latest = await _read(saved.map.id);
+      if (latest.version != saved.version ||
+          latest.map.segments[segmentId]?.blocked != blocked) {
+        rethrow;
+      }
+      return latest;
+    }
+    return _read(saved.map.id);
+  }
 
   Future<MallSavedMap> _save(
     MallMap map,

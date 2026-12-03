@@ -66,6 +66,14 @@ Future<void> fill(WidgetTester tester, String label, String value) =>
       value,
     );
 
+Future<void> openPositionMenu(WidgetTester tester) async {
+  final menu = find.byType(DropdownButton<String>).last;
+  await tester.ensureVisible(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+}
+
 Map<String, Object?> photoReply(
   Map<String, Object?> result,
   Uint8List grid,
@@ -95,10 +103,11 @@ Map<String, Object?> photoReply(
       'rawHeight': 64,
       'uprightWidth': 64,
       'uprightHeight': 64,
+      'ageMs': 1.0,
+      'capturedHostSeconds': 100.0 + sequence - 0.001,
+      'nativeNowHostSeconds': 100.0 + sequence,
       if (steps != null) ...{
-        'ageMs': 1.0,
-        'capturedHostSeconds': 99.999,
-        'nativeNowHostSeconds': 100.0,
+        if (steps == 12) 'stationaryHostSeconds': 100.0 + sequence - 0.05,
         'walkingStatus': 'available',
         'walkingSteps': steps,
       },
@@ -173,7 +182,7 @@ void main() {
       await tapLabel(tester, '開啟錄路相機');
       await tapLabel(tester, '記錄起點同面向');
       await fill(tester, '起點名稱', '萬寧');
-      await fill(tester, '面向（例如向 KFC）', '向 KFC');
+      await fill(tester, '面向邊個現場地標', '向 KFC');
       await tapLabel(tester, '核實並拍攝');
       await waitFor(tester, find.text('已核實位置 萬寧'));
 
@@ -202,11 +211,32 @@ void main() {
       await waitFor(tester, find.text('已影店招，行完一併覆核。'));
 
       await approach('右轉');
+      await tapLabel(tester, '暫停相機');
+      await waitFor(tester, find.text('開啟錄路相機'));
+      await tapLabel(tester, '開啟錄路相機');
+      await waitFor(tester, find.text('記錄起點同面向'));
+      expect(find.text('記為店舖入口'), findsNothing);
+      await tapLabel(tester, '已返到舊位置，核實面向後繼續錄');
+      await tapLabel(tester, 'KFC 分叉，來向或面向 萬寧');
+      await approach('右轉');
       await door('書店', '右邊', aliases: '書局');
       await tapLabel(tester, '已返到舊位置，核實面向後繼續錄');
       await tapLabel(tester, 'KFC 分叉，來向或面向 萬寧');
       await approach('直行');
       await door('眼鏡舖', '左邊');
+      await tapLabel(tester, '記錄起點同面向');
+      await fill(tester, '起點名稱', '第二入口');
+      await fill(tester, '面向邊個現場地標', '向中庭');
+      await tapLabel(tester, '核實並拍攝');
+      await waitFor(tester, find.text('已核實位置 第二入口'));
+      await approach('直行');
+      await tapLabel(tester, '核實轉位或接返舊走廊');
+      await openPositionMenu(tester);
+      await tapLabel(tester, 'KFC 分叉');
+      await tapLabel(tester, '核實並拍攝');
+      await waitFor(tester, find.text('核實接往已錄走廊嘅出口'));
+      await tapLabel(tester, '核實接往已錄走廊嘅出口');
+      await tapLabel(tester, '左轉，接往 書店');
       await tapLabel(tester, '覆核店招及儲存');
       await waitFor(tester, find.text('相機讀到 書局 OCR'));
       await tapLabel(tester, '覆核店名');
@@ -234,6 +264,16 @@ void main() {
       expect(find.text('去眼鏡舖嘅路線已計好。'), findsOneWidget);
       expect(find.text('經 KFC 分叉'), findsOneWidget);
       expect(find.text('經 眼鏡舖'), findsOneWidget);
+      await openPositionMenu(tester);
+      await tapLabel(tester, '地下 · 第二入口 · 向中庭');
+      await tapLabel(tester, '書店 · 地下');
+      expect(find.text('去書店嘅路線已計好。'), findsOneWidget);
+      expect(find.text('經 KFC 分叉'), findsOneWidget);
+      await openPositionMenu(tester);
+      await tapLabel(tester, '地下 · KFC 分叉 · 由 第二入口 行近嘅面向');
+      await tapLabel(tester, '書店 · 地下');
+      expect(find.text('去書店嘅路線已計好。'), findsOneWidget);
+      expect(find.text('經 KFC 分叉'), findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
@@ -316,7 +356,7 @@ void main() {
       }))!;
       final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
           .readAsBytesSync();
-      var sequence = 0, compared = 0, activeReference = 0;
+      var sequence = 0, compared = 0, activeReference = 0, textRequests = 0;
       (int, int)? next;
       final native = RouteNativeFixture()
         ..changeCapture = (result) {
@@ -334,7 +374,7 @@ void main() {
         if (call.method == 'cancel') return null;
         final args = Map<String, Object?>.from(call.arguments as Map);
         if (call.method == 'analyze') {
-          expect(args['includeText'], isFalse);
+          if (args['includeText'] != false) textRequests++;
           return analyzeReply(
             args,
             Uint8List.fromList(utf8.encode('feature $activeReference')),
@@ -413,7 +453,7 @@ void main() {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 2)),
           );
-          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 20));
         }
         expect(compared, expected);
         await tester.pumpAndSettle();
@@ -426,12 +466,21 @@ void main() {
       expect(announcements, isNot(contains('到 KFC 分叉，喺呢度右轉。')));
       await frame(3, 6);
       expect(announcements, contains('到 KFC 分叉，喺呢度右轉。'));
+      native.sendEvent('paused');
+      await waitFor(tester, find.text('開相機辨認位置'));
+      expect(announcements.last, contains('方向提示已暫停'));
+      await tapLabel(tester, '開相機辨認位置');
+      await waitFor(tester, find.text('暫停導航相機'));
+      await frame(3, 6);
+      await frame(3, 6);
       await frame(4, 6);
       expect(find.text('再確認入口'), findsNothing);
       await frame(5, 9);
       await frame(6, 12);
       expect(find.text('再確認入口'), findsNothing);
       await frame(6, 12);
+      await waitFor(tester, find.text('再確認入口'));
+      expect(textRequests, greaterThan(0));
       expect(announcements, contains('已到 書店 記錄嘅入口位置。入口喺右邊。'));
       await tapLabel(tester, '結束導航');
       await waitFor(tester, find.text('Enter guidance'));

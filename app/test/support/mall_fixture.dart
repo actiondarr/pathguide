@@ -8,8 +8,12 @@ import 'package:pathguide/mall/mall_recording.dart';
 import 'package:pathguide/route_memory/route_landmark_client.dart';
 import 'package:pathguide/route_memory/route_observation_source.dart';
 
-MallCapture mallCapture(String mapId, int sequence) {
-  final original = File('test/fixtures/route_camera/keyframe-8x4.jpg')
+MallCapture mallCapture(
+  String mapId,
+  int sequence, {
+  String session = 'mall-test',
+}) {
+  final original = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
       .readAsBytesSync();
   // A JPEG comment gives each synthetic capture its own file identity.
   final image = Uint8List.fromList([
@@ -22,10 +26,10 @@ MallCapture mallCapture(String mapId, int sequence) {
     ...original.skip(2),
   ]);
   return MallCapture(
-    RouteKeyframe(image, 8, 4, {
+    RouteKeyframe(image, 64, 64, {
       'routeId': mapId,
       'routeVersion': 1,
-      'session': 'mall-test',
+      'session': session,
       'generation': 1,
       'sequence': sequence,
       'source': 'avfoundation-back-wide',
@@ -34,8 +38,8 @@ MallCapture mallCapture(String mapId, int sequence) {
       'walkingValidated': false,
       'mirrored': false,
       'rotationDegrees': 90,
-      'clockEpoch': 'mall-test',
-      'captureClockId': 'avcapture-session-mall-test',
+      'clockEpoch': session,
+      'captureClockId': 'avcapture-session-$session',
       'capturedHostSeconds': sequence.toDouble(),
     }),
     LandmarkAnalysis(

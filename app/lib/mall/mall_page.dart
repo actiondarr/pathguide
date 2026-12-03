@@ -314,12 +314,23 @@ class _MallSearchPageState extends State<_MallSearchPage> {
 
   void _update(MallSavedMap? saved) {
     if (!mounted || saved == null) return;
-    setState(() => _saved = saved);
+    setState(() {
+      _saved = saved;
+      if (!_map.startingApproaches.contains(_start)) {
+        _start = _map.starts.keys.first;
+        _shop = null;
+      }
+    });
   }
 
-  String _startLabel(MallStart start) {
-    final node = _map.nodes[start.nodeId]!;
-    return '${_map.floors[node.floorId]!.label} · ${node.name} · ${start.facing}';
+  String _startLabel(String approachId) {
+    final node = _map.anchorNode(approachId)!;
+    final start = _map.starts[approachId];
+    final from = _map.nodes[_map.segments[approachId]?.fromId]?.name;
+    final facing =
+        start?.facing ??
+        t('由 $from 行近嘅面向', 'Facing as you approach from $from');
+    return '${_map.floors[node.floorId]!.label} · ${node.name} · $facing';
   }
 
   String _shopLabel(MallShop shop) => [
@@ -418,7 +429,7 @@ class _MallSearchPageState extends State<_MallSearchPage> {
                 labelText: t('已錄起點同面向', 'Recorded start and facing'),
               ),
               selectedItemBuilder: (_) => [
-                for (final start in _map.starts.values)
+                for (final start in _map.startingApproaches)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
@@ -429,9 +440,9 @@ class _MallSearchPageState extends State<_MallSearchPage> {
                   ),
               ],
               items: [
-                for (final start in _map.starts.values)
+                for (final start in _map.startingApproaches)
                   DropdownMenuItem(
-                    value: start.id,
+                    value: start,
                     child: Text(_startLabel(start)),
                   ),
               ],

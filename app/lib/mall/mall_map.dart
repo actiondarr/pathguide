@@ -115,12 +115,20 @@ class MallShop {
   );
 }
 
-/// A reviewed sign is useful to the recorder. It carries no passage or door
-/// evidence, including when its text happens to name a destination.
+/// Only signs assigned to a walked segment have an order and direction.
 class MallSign {
-  const MallSign(this.id, this.nodeId, this.name, this.viewId, {this.shopId});
+  const MallSign(
+    this.id,
+    this.nodeId,
+    this.name,
+    this.viewId, {
+    this.shopId,
+    this.segmentId,
+    this.order,
+  });
   final String id, nodeId, name, viewId;
-  final String? shopId;
+  final String? shopId, segmentId;
+  final int? order;
 
   Map<String, Object?> toMap() => {
     'id': id,
@@ -128,6 +136,8 @@ class MallSign {
     'name': name,
     'view': viewId,
     if (shopId != null) 'shop': shopId,
+    if (segmentId != null) 'segment': segmentId,
+    if (order != null) 'order': order,
   };
   factory MallSign.fromMap(Map value) => MallSign(
     value['id'] as String,
@@ -135,6 +145,8 @@ class MallSign {
     value['name'] as String,
     value['view'] as String,
     shopId: value['shop'] as String?,
+    segmentId: value['segment'] as String?,
+    order: value['order'] as int?,
   );
 }
 
@@ -210,6 +222,7 @@ class MallMap {
       value.isNotEmpty && value.length <= 120 && value == value.trim();
 
   void _validate() {
+    final signPositions = <(String, int)>{};
     final ids = [
       ...floors.keys,
       ...nodes.keys,
@@ -260,6 +273,11 @@ class MallMap {
           (sign) =>
               !nodes.containsKey(sign.nodeId) ||
               !validLabel(sign.name) ||
+              (sign.segmentId == null) != (sign.order == null) ||
+              (sign.segmentId != null &&
+                  (segments[sign.segmentId]?.fromId != sign.nodeId ||
+                      sign.order! < 0 ||
+                      !signPositions.add((sign.segmentId!, sign.order!)))) ||
               (sign.shopId != null &&
                   shops[sign.shopId]?.floorId != nodes[sign.nodeId]?.floorId),
         )) {
@@ -275,6 +293,13 @@ class MallMap {
 
   String? anchorView(String incomingId) =>
       starts[incomingId]?.viewId ?? segments[incomingId]?.endViewId;
+
+  Iterable<String> get startingApproaches sync* {
+    yield* starts.keys;
+    for (final segment in segments.values) {
+      if (!segment.blocked) yield segment.id;
+    }
+  }
 
   MallDirection? turn(String incomingId, String outgoingId) =>
       turns[(incomingId: incomingId, outgoingId: outgoingId)];
@@ -296,6 +321,8 @@ class MallMap {
         edge.approachViewId,
         edge.endViewId,
       ],
+    for (final sign in signs.values)
+      if (nodes[sign.nodeId]?.floorId == floorId) sign.viewId,
   ];
 
   List<MallShop> search(String query) {

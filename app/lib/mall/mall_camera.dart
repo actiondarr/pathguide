@@ -7,6 +7,7 @@ import '../route_memory/route_frame_quality.dart';
 import '../route_memory/route_landmark_client.dart';
 import '../route_memory/route_observation_source.dart';
 import 'mall_navigation.dart';
+import 'mall_entrance_alignment.dart';
 import 'mall_recording.dart';
 
 /// Uses the shared route-camera lease. Operations from a stopped session
@@ -30,6 +31,8 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
 
   final _source = RouteObservationSource();
   final _analyzer = RouteLandmarkClient();
+  final _entranceLayouts = <String, MallEntranceAlignment>{};
+  Duration? _lastTextAt;
   final _clock = Stopwatch()..start();
   StreamSubscription<RouteCaptureStatus>? _events;
   RouteCaptureStatus status = RouteCaptureStatus.idle;
@@ -55,6 +58,7 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final epoch = ++_epoch;
+    _lastTextAt = null;
     _report(RouteCaptureStatus.starting);
     final next = await (walking
         ? _source.startWalking(routeId: id, routeVersion: version)
@@ -91,26 +95,63 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
       _capture((capture, _) async => capture, includeText: includeText);
 
   Future<({MallObservation observation, String? walkingStatus})?> observe(
-    Map<String, Uint8List> references,
-  ) => _capture((capture, at) async {
-    if (now - at > MallNavigation.maximumFrameAge) return null;
-    final distances = await _analyzer.compare(
-      capture.analysis.feature,
-      references.values.toList(growable: false),
-    );
-    final fields = capture.frame.observation;
-    return (
-      observation: MallObservation(
-        sequence: fields['sequence'] as int,
-        capturedAt: at,
-        distances: Map.fromIterables(references.keys, distances),
-        walkingSteps: fields['walkingSteps'] is int
-            ? fields['walkingSteps'] as int
-            : null,
-      ),
-      walkingStatus: fields['walkingStatus'] as String?,
-    );
-  });
+    Map<String, Uint8List> references, {
+    required Map<String, Uint8List> entranceImages,
+    required bool hasSigns,
+  }) {
+    final readText =
+        hasSigns &&
+        (_lastTextAt == null ||
+            now - _lastTextAt! >= const Duration(seconds: 2));
+    if (readText) _lastTextAt = now;
+    return _capture((capture, at) async {
+      if (now - at > MallNavigation.maximumFrameAge) return null;
+      final distances = await _analyzer.compare(
+        capture.analysis.feature,
+        references.values.toList(growable: false),
+      );
+      final fields = capture.frame.observation;
+      final byView = Map<String, double>.fromIterables(
+        references.keys,
+        distances,
+      );
+      final motion = fields['stationaryHostSeconds'],
+          captured = fields['capturedHostSeconds'];
+      final still =
+          motion is num &&
+              motion.isFinite &&
+              captured is num &&
+              motion >= 0 &&
+              captured >= motion &&
+              captured - motion <= 0.30
+          ? motion.toDouble()
+          : null;
+      String? aligned;
+      if (still != null) {
+        final (id, _) = MallNavigation.matchViews(byView, entranceImages.keys);
+        if (id != null) {
+          final layout = _entranceLayouts[id] ??=
+              await MallEntranceAlignment.decode(entranceImages[id]!);
+          final live = await MallEntranceAlignment.decode(capture.frame.bytes);
+          if (layout.matches(live)) aligned = id;
+        }
+      }
+      return (
+        observation: MallObservation(
+          sequence: fields['sequence'] as int,
+          capturedAt: at,
+          distances: byView,
+          stationarySample: still,
+          alignedEntranceView: aligned,
+          text: capture.analysis.text,
+          walkingSteps: fields['walkingSteps'] is int
+              ? fields['walkingSteps'] as int
+              : null,
+        ),
+        walkingStatus: fields['walkingStatus'] as String?,
+      );
+    }, includeText: readText);
+  }
 
   Future<T?> _capture<T>(
     Future<T?> Function(MallCapture capture, Duration capturedAt) use, {
