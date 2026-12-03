@@ -15,6 +15,9 @@ class MallCapture {
   final LandmarkAnalysis analysis;
   final DateTime capturedAt;
 
+  Iterable<String> get recognizedLabels =>
+      analysis.text.map((line) => line.trim()).where(MallMap.validLabel);
+
   CapturedRouteView reference(String ownerId, String viewId) =>
       CapturedRouteView(
         nodeId: ownerId,
@@ -51,12 +54,7 @@ class MallSignDraft {
   String? _segmentId;
   int? _order;
 
-  String get suggestion =>
-      capture.analysis.text
-          .where((text) => text.trim().isNotEmpty)
-          .firstOrNull
-          ?.trim() ??
-      '';
+  String get suggestion => capture.recognizedLabels.firstOrNull ?? '';
 }
 
 class MallSavedMap {
@@ -127,18 +125,22 @@ class MallRecording {
   Iterable<MallShop> get floorShops =>
       _shops.values.where((shop) => shop.floorId == floor.id);
   Iterable<MallSignDraft> get pendingSigns => _pendingSigns.values;
+  Iterable<String> get currentPassageSignLabels => _segmentSigns.reversed
+      .map((sign) => sign.suggestion)
+      .where((label) => label.isNotEmpty);
   Iterable<CapturedRouteView> get views => List.unmodifiable(_views);
   Map<String, Uint8List> get media => Map.unmodifiable(_media);
 
   MallNode? node(String incomingId) =>
       _nodes[_starts[incomingId]?.nodeId ?? _segments[incomingId]?.toId];
 
-  Map<String, String> get approaches => {
+  Map<String, ({String label, bool isStart})> get approaches => {
     for (final start in _starts.values)
-      if (node(start.id)?.floorId == floor.id) start.id: start.facing,
+      if (node(start.id)?.floorId == floor.id)
+        start.id: (label: start.facing, isStart: true),
     for (final segment in _segments.values)
       if (!segment.blocked && node(segment.id)?.floorId == floor.id)
-        segment.id: _nodes[segment.fromId]!.name,
+        segment.id: (label: _nodes[segment.fromId]!.name, isStart: false),
   };
 
   static String newId() {

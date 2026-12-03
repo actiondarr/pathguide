@@ -42,5 +42,23 @@
       "Reconnect from the second start, report a closure in the test map and verify it after reopening"
     ],
     "site": "Real shopping mall chosen on site; record the actual floor, two open shops, entrance sides, shared junction and second start. Mannings, KFC and the bookshop in automated replays are fictional route fixtures."
+  },
+  "recordingFlowFollowUp": {
+    "sourceBaseline": "bde6dde",
+    "verification": {
+      "flutter analyze --no-pub": "passed",
+      "flutter test --no-pub --concurrency=2": {
+        "passed": 671,
+        "skipped": 7
+      },
+      "flutter build ios --simulator --no-pub": "passed"
+    },
+    "covered": [
+      "Reproduced a pause during the old start-name dialog dropping the start, then verified the previously captured photo can be named and the recorder can resume from it.",
+      "The first-start action gives way to the passage controls. Extra entrances can be recorded separately.",
+      "Sign recognition is shown after capture. Door capture pre-fills recognized text, supports choosing another candidate and manual entry when OCR is empty, and saves without taking a second photo.",
+      "The fork, reconnection, and reopened shop routes still work using the iOS camera and Vision channel fixtures."
+    ],
+    "fieldAcceptance": "pending real iPhone VoiceOver recording in a mall, including on-device OCR and interruption during naming"
   }
 }

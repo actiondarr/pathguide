@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pathguide/mall/mall_guidance_page.dart';
 import 'package:pathguide/mall/mall_map.dart';
 import 'package:pathguide/mall/mall_page.dart';
+import 'package:pathguide/mall/mall_record_page.dart';
 import 'package:pathguide/mall/mall_recording.dart';
 import 'package:pathguide/mall/mall_store.dart';
 import 'package:pathguide/settings/app_settings.dart';
@@ -117,18 +118,93 @@ Map<String, Object?> photoReply(
 
 Map<String, Object?> analyzeReply(
   Map<String, Object?> args,
-  Uint8List feature,
-) => {
+  Uint8List feature, {
+  List<String> text = const ['書局 OCR'],
+}) => {
   ...args,
   'status': 'ok',
   'feature': feature,
   'featureSha': sha256.convert(feature).toString(),
-  'text': args['includeText'] == false ? <String>[] : ['書局 OCR'],
+  'text': args['includeText'] == false ? <String>[] : text,
   'ocrRevision': 3,
   'manualFloorConfirmationRequired': true,
 };
 
 void main() {
+  testWidgets(
+    'pausing while naming a photographed start keeps it available for resuming',
+    (tester) async {
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('mall-start-pause-'),
+      ))!;
+      addTearDown(() => root.delete(recursive: true));
+      final store = (await tester.runAsync(
+        () => MallStore.open(root: root, vault: TestVault()),
+      ))!;
+      final draft = MallRecording(
+        id: 'mall',
+        name: '測試商場',
+        floor: MallFork.floor,
+      );
+      final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
+          .readAsBytesSync();
+      final native = RouteNativeFixture()
+        ..changeCapture = (result) => photoReply(result, grid, 1);
+      native.attach();
+      addTearDown(native.detach);
+      const vision = MethodChannel('hk.pathguide/route_landmark');
+      native.messenger.setMockMethodCallHandler(
+        vision,
+        (call) async => call.method == 'cancel'
+            ? null
+            : analyzeReply(
+                Map<String, Object?>.from(call.arguments as Map),
+                Uint8List.fromList([1, 2, 3]),
+              ),
+      );
+      addTearDown(
+        () => native.messenger.setMockMethodCallHandler(vision, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MallRecordPage(
+            settings: AppSettings.memory(),
+            recording: draft,
+            store: store,
+            previewBuilder: (_) => const SizedBox(),
+          ),
+        ),
+      );
+      await tapLabel(tester, '開啟錄路相機');
+      await tapLabel(tester, '拍攝起點');
+      await waitFor(tester, find.text('起點名稱'));
+      expect(native.capturedResponse, isNotNull);
+      final captured = native.capturedResponse;
+      native.sendEvent('paused');
+      await waitFor(tester, find.text('相機已暫停。'));
+      await fill(tester, '起點名稱', 'A 入口');
+      await tapLabel(tester, '確認記低');
+      expect(
+        draft.hasStart,
+        isTrue,
+        reason: 'Reopening must show the saved start as a place to resume.',
+      );
+      expect(
+        draft.incomingId,
+        isNull,
+        reason: 'An interrupted camera must not authorize a new segment.',
+      );
+      expect(native.capturedResponse, same(captured));
+      await tapLabel(tester, '開啟錄路相機');
+      await waitFor(tester, find.text('由已錄位置繼續'));
+      expect(find.text('拍攝起點'), findsNothing);
+      await tapLabel(tester, '由已錄位置繼續');
+      await tapLabel(tester, 'A 入口，沿拍攝方向');
+      await waitFor(tester, find.text('已核實位置 A 入口'));
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
   testWidgets(
     'companion records a fork, then a reopened app plans two shared routes',
     (tester) async {
@@ -143,6 +219,7 @@ void main() {
       addTearDown(() => root.delete(recursive: true));
       final vault = TestVault();
       var cameraSequence = 0;
+      var recognized = <String>['書局 OCR'];
       final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
           .readAsBytesSync();
       final native = RouteNativeFixture()
@@ -156,7 +233,7 @@ void main() {
             if (call.method == 'cancel') return null;
             final args = Map<String, Object?>.from(call.arguments as Map);
             final feature = Uint8List.fromList([cameraSequence, 1, 2]);
-            return analyzeReply(args, feature);
+            return analyzeReply(args, feature, text: recognized);
           });
       addTearDown(
         () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -180,60 +257,81 @@ void main() {
       await fill(tester, '樓層名稱', '地下');
       await tapLabel(tester, '繼續錄路');
       await tapLabel(tester, '開啟錄路相機');
-      await tapLabel(tester, '記錄起點同面向');
+      await tapLabel(tester, '拍攝起點');
+      await waitFor(tester, find.text('起點名稱'));
       await fill(tester, '起點名稱', '萬寧');
-      await fill(tester, '面向邊個現場地標', '向 KFC');
-      await tapLabel(tester, '核實並拍攝');
+      await fill(tester, '出發方向備註（選填）', '向 KFC');
+      await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已核實位置 萬寧'));
+      expect(find.text('拍攝起點'), findsNothing);
 
       Future<void> approach(String direction) async {
         await tapLabel(tester, direction);
         await tapLabel(tester, '記低沿路畫面');
-        await waitFor(tester, find.text('核實轉位或接返舊走廊'));
+        await waitFor(tester, find.text('拍攝分叉或接駁位置'));
       }
 
       Future<void> door(String name, String side, {String aliases = ''}) async {
-        await tapLabel(tester, '記為店舖入口');
-        await fill(tester, '店名', name);
+        final capturesBefore = cameraSequence;
+        await tapLabel(tester, '拍攝店門並讀店名');
+        await waitFor(tester, find.text('店名'));
+        final input = tester.widget<TextField>(
+          find.byWidgetPredicate(
+            (w) => w is TextField && w.decoration?.labelText == '店名',
+          ),
+        );
+        expect(input.controller!.text, recognized.firstOrNull ?? '');
+        if (recognized.length > 1) {
+          await tapLabel(tester, '用「$name」做店名');
+          expect(input.controller!.text, name);
+        } else {
+          await fill(tester, '店名', name);
+        }
         if (aliases.isNotEmpty) await fill(tester, '別名，用逗號分隔', aliases);
-        await tapLabel(tester, '入口喺邊一側');
+        await tapLabel(tester, '行近時入口喺你邊一側');
         await tapLabel(tester, side);
-        await tapLabel(tester, '核實並拍攝');
+        await tapLabel(tester, '確認記低');
         await waitFor(tester, find.text('已核實位置 $name'));
+        expect(cameraSequence, capturesBefore + 1);
       }
 
       await approach('直行');
-      await tapLabel(tester, '核實轉位或接返舊走廊');
+      await tapLabel(tester, '拍攝分叉或接駁位置');
+      await waitFor(tester, find.text('確認分叉或接駁位置'));
       await fill(tester, '位置名稱', 'KFC 分叉');
-      await tapLabel(tester, '核實並拍攝');
+      await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已核實位置 KFC 分叉'));
-      await tapLabel(tester, '影店招');
-      await waitFor(tester, find.text('已影店招，行完一併覆核。'));
+      await tapLabel(tester, '拍店招並讀店名');
+      await waitFor(tester, find.text('讀到「書局 OCR」。已記低，儲存前可以改名。'));
 
       await approach('右轉');
       await tapLabel(tester, '暫停相機');
       await waitFor(tester, find.text('開啟錄路相機'));
       await tapLabel(tester, '開啟錄路相機');
-      await waitFor(tester, find.text('記錄起點同面向'));
-      expect(find.text('記為店舖入口'), findsNothing);
-      await tapLabel(tester, '已返到舊位置，核實面向後繼續錄');
-      await tapLabel(tester, 'KFC 分叉，來向或面向 萬寧');
+      await waitFor(tester, find.text('由已錄位置繼續'));
+      expect(find.text('拍攝店門並讀店名'), findsNothing);
+      await tapLabel(tester, '由已錄位置繼續');
+      await tapLabel(tester, 'KFC 分叉，由萬寧行過嚟嘅方向');
       await approach('右轉');
+      recognized = ['優惠', '書店'];
       await door('書店', '右邊', aliases: '書局');
-      await tapLabel(tester, '已返到舊位置，核實面向後繼續錄');
-      await tapLabel(tester, 'KFC 分叉，來向或面向 萬寧');
+      await tapLabel(tester, '由已錄位置繼續');
+      await tapLabel(tester, 'KFC 分叉，由萬寧行過嚟嘅方向');
       await approach('直行');
+      recognized = [];
       await door('眼鏡舖', '左邊');
-      await tapLabel(tester, '記錄起點同面向');
+      await tapLabel(tester, '拍攝另一個起點');
+      await waitFor(tester, find.text('起點名稱'));
       await fill(tester, '起點名稱', '第二入口');
-      await fill(tester, '面向邊個現場地標', '向中庭');
-      await tapLabel(tester, '核實並拍攝');
+      await fill(tester, '出發方向備註（選填）', '向中庭');
+      await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已核實位置 第二入口'));
       await approach('直行');
-      await tapLabel(tester, '核實轉位或接返舊走廊');
+      await tapLabel(tester, '拍攝分叉或接駁位置');
+      await waitFor(tester, find.text('確認分叉或接駁位置'));
       await openPositionMenu(tester);
       await tapLabel(tester, 'KFC 分叉');
-      await tapLabel(tester, '核實並拍攝');
+      await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('核實接往已錄走廊嘅出口'));
       await tapLabel(tester, '核實接往已錄走廊嘅出口');
       await tapLabel(tester, '左轉，接往 書店');
