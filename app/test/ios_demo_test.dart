@@ -652,7 +652,7 @@ void main() {
     expect(find.text('搜尋目的地'), findsOneWidget);
     await tester.tap(find.byTooltip('返回首頁'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('設定與使用教學'));
+    await tester.tap(find.byTooltip('設定與使用教學'));
     await tester.pumpAndSettle();
     expect(find.text('播報速度'), findsOneWidget);
     await close(tester);
@@ -684,7 +684,7 @@ void main() {
 
     await tester.tap(find.byTooltip('返回首頁'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('即時辨識'));
+    await tester.tap(find.text('即時物件辨識'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('略過說明'));
     await tester.pump();
@@ -738,14 +738,14 @@ void main() {
     tester,
   ) async {
     await start(tester, initialSection: AppSection.home);
-    await tester.tap(find.text('即時辨識'));
+    await tester.tap(find.text('即時物件辨識'));
     await tester.pumpAndSettle();
     expect(find.text('開始前'), findsOneWidget);
     expect(visionCalls, isEmpty);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
     expect(visionCalls, isEmpty);
-    await tester.tap(find.text('即時辨識'));
+    await tester.tap(find.text('即時物件辨識'));
     await tester.pumpAndSettle();
     expect(find.text('開始前'), findsOneWidget);
     await close(tester);
@@ -1088,7 +1088,7 @@ void main() {
     final semantics = tester.ensureSemantics();
 
     await start(tester, initialSection: AppSection.home);
-    expect(find.text('即時辨識'), findsOneWidget);
+    expect(find.text('即時物件辨識'), findsOneWidget);
     expect(find.text('路線導航'), findsOneWidget);
     expect(find.text('閱讀文字'), findsOneWidget);
     expect(visionCalls, isEmpty);
@@ -1442,12 +1442,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('返回首頁'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('設定與使用教學'), 120);
-      await tester.ensureVisible(
-        find.widgetWithText(OutlinedButton, '設定與使用教學'),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('設定與使用教學'));
+      await tester.tap(find.byTooltip('設定與使用教學'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('使用教學'));
       await tester.pumpAndSettle();

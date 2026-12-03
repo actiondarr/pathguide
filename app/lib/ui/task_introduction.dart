@@ -10,7 +10,7 @@ Future<bool?> showTaskIntroduction(BuildContext context, AppTask task) {
     AppTask.navigation
         when !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS =>
       (
-        '選擇搜尋目的地、錄製戶外路線、錄製新路線或我的路線。',
+        '搜尋目的地、商場搵舖，或者錄製同重行路線。',
         '戶外錄路用精確 GPS 記錄路線。保存後可由我的路線沿錄製方向重行。錄製新路線用於室內路標。',
       ),
     AppTask.navigation => (

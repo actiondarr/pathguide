@@ -33,31 +33,28 @@ class NavigationHubPage extends StatelessWidget {
             icon: const Icon(Icons.arrow_back),
           ),
         ),
-        Text(
-          t('路線導航', 'Navigation'),
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        const SizedBox(height: 12),
-        Text(
-          t(
-            '搜尋目的地，或錄低實際行過嘅路線供日後重行。',
-            'Search destinations or record a walk to retrace later.',
+        Semantics(
+          header: true,
+          child: Text(
+            t('路線導航', 'Navigation'),
+            style: Theme.of(context).textTheme.headlineMedium,
           ),
         ),
-        const SizedBox(height: 24),
-        _entry(
-          t('搜尋目的地', 'Search destination'),
-          t('搜尋地址，預覽步行路線再開始。', 'Find a place and preview the walking route.'),
-          Icons.search,
-          Colors.deepOrange.shade800,
-          onSearch,
-        ),
+        const SizedBox(height: 16),
         _entry(
           t('我的路線', 'My routes'),
           t('開啟已錄嘅戶外同室內路線。', 'Open a recorded outdoor or indoor route.'),
           Icons.map_outlined,
           Colors.green.shade800,
           onLibrary,
+        ),
+        _heading(context, t('戶外導航', 'Outdoor navigation')),
+        _entry(
+          t('搜尋目的地', 'Search destination'),
+          t('搜尋地址，預覽步行路線再開始。', 'Find a place and preview the walking route.'),
+          Icons.search,
+          Colors.deepOrange.shade800,
+          onSearch,
         ),
         if (onRecordOutdoor != null)
           _entry(
@@ -67,16 +64,7 @@ class NavigationHubPage extends StatelessWidget {
             Colors.blue.shade800,
             onRecordOutdoor!,
           ),
-        _entry(
-          t('錄製新路線', 'Record new route'),
-          t(
-            '邊走邊記錄路標、樓層及實際連接。',
-            'Record landmarks, floors and the connections you walked.',
-          ),
-          Icons.radio_button_checked,
-          Colors.teal.shade800,
-          onRecord,
-        ),
+        _heading(context, t('室內導航', 'Indoor navigation')),
         if (onMall != null)
           _entry(
             t('商場搵舖', 'Find a shop'),
@@ -88,9 +76,28 @@ class NavigationHubPage extends StatelessWidget {
             Colors.indigo.shade800,
             onMall!,
           ),
+        _entry(
+          t('錄製新路線', 'Record new route'),
+          t(
+            '邊走邊記錄路標、樓層及實際連接。',
+            'Record landmarks, floors and the connections you walked.',
+          ),
+          Icons.radio_button_checked,
+          Colors.teal.shade800,
+          onRecord,
+        ),
       ],
     ),
   );
+
+  Widget _heading(BuildContext context, String title) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 8),
+    child: Semantics(
+      header: true,
+      child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+    ),
+  );
+
   Widget _entry(
     String title,
     String detail,
@@ -98,25 +105,35 @@ class NavigationHubPage extends StatelessWidget {
     Color color,
     VoidCallback action,
   ) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
+    padding: const EdgeInsets.only(bottom: 12),
     child: FilledButton(
       style: FilledButton.styleFrom(
         backgroundColor: color,
         foregroundColor: Colors.white,
-        minimumSize: const Size.fromHeight(150),
-        padding: const EdgeInsets.all(24),
+        minimumSize: const Size.fromHeight(76),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       ),
       onPressed: action,
-      child: Column(
+      child: Row(
         children: [
-          Icon(icon, size: 44),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+          ExcludeSemantics(child: Icon(icon, size: 28)),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(detail),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          Text(detail, textAlign: TextAlign.center),
         ],
       ),
     ),

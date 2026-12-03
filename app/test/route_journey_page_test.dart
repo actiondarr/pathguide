@@ -1094,7 +1094,7 @@ void main() {
   });
   for (final language in AppLanguage.values) {
     testWidgets(
-      '${language.name} hub has three clear actions at double text size',
+      '${language.name} hub groups outdoor and indoor actions at double text size',
       (t) async {
         t.view.physicalSize = const Size(320, 568);
         t.view.devicePixelRatio = 1;
@@ -1102,7 +1102,8 @@ void main() {
         addTearDown(t.view.resetPhysicalSize);
         addTearDown(t.view.resetDevicePixelRatio);
         addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-        var search = 0, library = 0, record = 0;
+        final semantics = t.ensureSemantics();
+        var search = 0, library = 0, record = 0, recordOutdoor = 0, mall = 0;
         await t.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(),
@@ -1112,26 +1113,40 @@ void main() {
                 onSearch: () => search++,
                 onLibrary: () => library++,
                 onRecord: () => record++,
+                onRecordOutdoor: () => recordOutdoor++,
+                onMall: () => mall++,
                 onBack: () {},
               ),
             ),
           ),
         );
-        for (final label
-            in language == AppLanguage.chinese
-                ? ['搜尋目的地', '我的路線', '錄製新路線']
-                : ['Search destination', 'My routes', 'Record new route']) {
+        const actions = [
+          ('我的路線', 'My routes', false),
+          ('戶外導航', 'Outdoor navigation', true),
+          ('搜尋目的地', 'Search destination', false),
+          ('錄製戶外路線', 'Record outdoor route', false),
+          ('室內導航', 'Indoor navigation', true),
+          ('商場搵舖', 'Find a shop', false),
+          ('錄製新路線', 'Record new route', false),
+        ];
+        for (final (zh, en, isHeading) in actions) {
+          final target = find.text(language == AppLanguage.chinese ? zh : en);
           await t.scrollUntilVisible(
-            find.text(label),
+            target,
             150,
             scrollable: find.byType(Scrollable).first,
           );
-          await t.ensureVisible(find.text(label));
+          await t.ensureVisible(target);
           await t.pumpAndSettle();
-          await t.tap(find.text(label));
+          if (isHeading) {
+            expect(t.getSemantics(target).flagsCollection.isHeader, isTrue);
+          } else {
+            await t.tap(target);
+          }
         }
-        expect([search, library, record], [1, 1, 1]);
+        expect([search, library, record, recordOutdoor, mall], [1, 1, 1, 1, 1]);
         expect(t.takeException(), isNull);
+        semantics.dispose();
         await t.pumpWidget(const SizedBox());
       },
     );

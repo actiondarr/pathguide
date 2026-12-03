@@ -14,7 +14,7 @@ void main() {
   const newChineseUnknown = '缺乏可靠深度時顯示「距離未知」，不可用作避障。';
   const newEnglishSafety =
       'Basic recognition names objects; it does not determine escalator direction or provide obstacle avoidance.';
-  const newEnglishRange = 'stand still before starting.';
+  const newEnglishRange = 'Stand still before starting.';
   const newEnglishUnknown =
       'Without reliable depth, the result is Range unknown.';
   const staleChinese = '沒有辨識結果不代表前方安全；本版不提供距離、扶手電梯方向或避障指令。';

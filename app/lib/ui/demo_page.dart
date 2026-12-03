@@ -1015,7 +1015,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                     child: Semantics(
                       header: true,
                       child: AppText(
-                        '即時辨識',
+                        '即時物件辨識',
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
