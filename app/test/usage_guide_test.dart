@@ -69,6 +69,9 @@ void main() {
     expect(text, contains(newChineseRange));
     expect(text, contains('設定 → 開發測試'));
     expect(text, contains(newChineseUnknown));
+    expect(text, contains('可讀原文同找字詞'));
+    expect(text, contains('自行開啟「室內導航」'));
+    expect(text, isNot(contains('我的路線')));
     expect(text, isNot(contains(staleChinese)));
     expect(text, contains(closeLabel(AppLanguage.chinese)));
   });
@@ -83,6 +86,9 @@ void main() {
     expect(text, contains(newEnglishRange));
     expect(text, contains('Settings → Developer testing'));
     expect(text, contains(newEnglishUnknown));
+    expect(text, contains('read the original text or find words'));
+    expect(text, contains('open Indoor navigation yourself'));
+    expect(text, isNot(contains('open My routes')));
     expect(text, isNot(contains(staleEnglish)));
     expect(text, isNot(contains(newChineseSafety)));
     expect(text, isNot(contains('測距試驗')));

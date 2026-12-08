@@ -623,13 +623,13 @@ class _NavigationPageState extends State<NavigationPage>
                     child: TextButton.icon(
                       onPressed: widget.onBack,
                       icon: const Icon(Icons.arrow_back),
-                      label: const AppText('返回首頁'),
+                      label: const AppText('返回戶外導航'),
                     ),
                   ),
                 Semantics(
                   header: true,
                   child: AppText(
-                    '路線導航',
+                    '搜尋步行目的地',
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                 ),

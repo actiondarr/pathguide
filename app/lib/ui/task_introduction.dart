@@ -9,14 +9,8 @@ Future<bool?> showTaskIntroduction(BuildContext context, AppTask task) {
     AppTask.recognition => ('將相機對準前方，開始後聽取物件名稱。', '只辨識支援的物件；不代表前方暢通。可隨時暫停或返回。'),
     AppTask.navigation
         when !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS =>
-      (
-        '搜尋目的地、商場搵舖，或者錄製同重行路線。',
-        '戶外錄路用精確 GPS 記錄路線。保存後可由我的路線沿錄製方向重行。錄製新路線用於室內路標。',
-      ),
-    AppTask.navigation => (
-      '選擇搜尋目的地、我的路線或錄製新路線。',
-      '搜尋提供戶外步行路線；室內可錄路標並逐點重認，樓層及方向須自行確認。',
-    ),
+      ('喺「路線導航」揀「戶外導航」或者「室內導航」。', '戶外可以搜尋目的地、錄路同重行。室內用同行者已錄嘅商場路網搵舖。'),
+    AppTask.navigation => ('喺「戶外導航」搜尋步行目的地。', '先核對地址同路線，再開始導航。'),
     AppTask.menu => ('拍攝或選取照片，再選擇要讀出的文字。', '如要查菜名及價格，可用同一張照片切換到菜單查價。'),
     AppTask.routeCamera => (
       '按開始開啟相機，再按「取一張相」檢查畫面。',

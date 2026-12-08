@@ -291,7 +291,7 @@ void main() {
     'navigation entry exposes search without starting camera or location',
     (tester) async {
       await start(tester, initialSection: AppSection.outdoor);
-      expect(find.text('路線導航'), findsOneWidget);
+      expect(find.text('搜尋步行目的地'), findsOneWidget);
       expect(find.text('搜尋目的地'), findsOneWidget);
       expect(find.text('此手機收藏'), findsOneWidget);
       expect(find.text('最近使用'), findsOneWidget);
@@ -649,7 +649,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('略過說明'));
     await tester.pumpAndSettle();
-    expect(find.text('搜尋目的地'), findsOneWidget);
+    expect(find.text('戶外導航'), findsOneWidget);
+    expect(find.text('室內導航'), findsOneWidget);
     await tester.tap(find.byTooltip('返回首頁'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('設定與使用教學'));

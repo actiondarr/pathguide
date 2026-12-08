@@ -287,8 +287,8 @@ class _OutdoorRecordingPageState
       if (!mounted) return;
       final message = saved.published
           ? tr(
-              '已保存「${saved.document.name}」，可喺我的路線試行。',
-              'Saved "${saved.document.name}". Find it in My routes.',
+              '已保存「${saved.document.name}」，可喺「已錄戶外路線」試行。',
+              'Saved "${saved.document.name}". Open it in Recorded outdoor routes.',
             )
           : tr(
               '已保存草稿「${saved.document.name}」。',

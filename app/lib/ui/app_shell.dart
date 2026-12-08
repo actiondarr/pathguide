@@ -18,7 +18,7 @@ import '../mall/mall_page.dart';
 import '../navigation/navigation_page.dart';
 import '../navigation/navigation_hub_page.dart';
 import '../outdoor_routes/outdoor_recording_page.dart';
-import '../route_memory/route_journey_page.dart';
+import '../outdoor_routes/outdoor_route_list.dart';
 import '../indoor/graph_replay_page.dart';
 import '../depth/depth_page.dart';
 import '../route_memory/route_memory_contract.dart';
@@ -28,6 +28,7 @@ enum AppSection {
   home,
   explore,
   navigation,
+  outdoorMenu,
   outdoor,
   settings,
   developer,
@@ -130,12 +131,18 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  void _openRoutes(bool recording) => Navigator.of(context).push<void>(
+  void _openOutdoorLibrary() => Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) => RouteJourneyPage(
-        settings: widget.settings,
-        initialRecording: recording,
-        showOutdoorRoutes: !recording && _outdoorTracksSupported,
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const AppText('已錄戶外路線')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              OutdoorRouteList(settings: widget.settings, showHeading: false),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -154,6 +161,10 @@ class _AppShellState extends State<AppShell> {
           .showSnackBar(SnackBar(content: Text(message)));
     }
   }
+
+  void _openIndoorNavigation() => Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => MallPage(settings: widget.settings)),
+  );
 
   void _openAccount() => setState(() => _accountVisible = true);
 
@@ -174,24 +185,22 @@ class _AppShellState extends State<AppShell> {
     ),
     AppSection.navigation => NavigationHubPage(
       settings: widget.settings,
-      onSearch: () => _select(AppSection.outdoor),
-      onLibrary: () => _openRoutes(false),
-      onRecord: () => _openRoutes(true),
-      onRecordOutdoor: _outdoorTracksSupported ? _openOutdoorRecorder : null,
-      onMall: _outdoorTracksSupported
-          ? () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => MallPage(settings: widget.settings),
-              ),
-            )
-          : null,
+      onOutdoor: () => _select(AppSection.outdoorMenu),
+      onIndoor: _outdoorTracksSupported ? _openIndoorNavigation : null,
       onBack: () => _select(AppSection.home),
+    ),
+    AppSection.outdoorMenu => OutdoorNavigationHubPage(
+      settings: widget.settings,
+      onSearch: () => _select(AppSection.outdoor),
+      onRecord: _outdoorTracksSupported ? _openOutdoorRecorder : null,
+      onLibrary: _outdoorTracksSupported ? _openOutdoorLibrary : null,
+      onBack: () => _select(AppSection.navigation),
     ),
     AppSection.outdoor => NavigationPage(
       settings: widget.settings,
       onTaskChanged: (active) => _navigationTask = active,
       speechSuspended: _confirmingNavigationExit,
-      onBack: () => _select(AppSection.navigation),
+      onBack: () => _select(AppSection.outdoorMenu),
     ),
     AppSection.settings => SettingsPage(
       onAccount: _openAccount,
