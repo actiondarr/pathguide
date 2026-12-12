@@ -317,7 +317,8 @@ void main() {
       expect(find.byType(UiKitView), findsNothing);
       location.events.add(fix(0, 0, 0, speed: null));
       await t.pump();
-      expect(announcements, contains('GPS 定位已確認，錄製中。'));
+      expect(announcements.last, startsWith('GPS 定位已確認，錄製中。'));
+      expect(announcements.last, contains('記低起點地標同面向'));
       final afterOpen = announcements.length;
       seconds = 10;
       await t.pump(const Duration(seconds: 10));
@@ -766,6 +767,163 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'check facing uses a fresh upright heading and withdraws late or expired readings',
+    (t) async {
+      final location = TestLocation(), speech = RecordingSpeaker();
+      addTearDown(location.events.close);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('hk.pathguide/navigation');
+      var seconds = 0;
+      final response = Completer<Object?>();
+      final calls = <String>[];
+      var checks = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method != 'checkStartHeading') return null;
+        checks++;
+        if (checks == 4) return await response.future;
+        return {
+          'degrees': checks == 1 ? 0.0 : 90.0,
+          'sampledAtMillis': at(checks == 3 ? 0 : seconds)
+              .millisecondsSinceEpoch,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final store = TestStore()..writes = 1;
+      final snapshot = await store.save('start', '向東', cornerRoute());
+      await t.pumpWidget(
+        MaterialApp(
+          home: OutdoorReplayPage(
+            snapshot: snapshot,
+            settings: AppSettings.memory(),
+            location: location,
+            speaker: speech,
+            clock: () => elapsed(seconds),
+            wallClock: () => at(seconds),
+          ),
+        ),
+      );
+      await t.tap(find.text('開始重行'));
+      await t.pumpAndSettle();
+      final check = find.text('核對起步方向');
+      expect(check, findsNothing);
+      seconds = 2;
+      location.events.add(fix(2, 0, 0, speed: 0));
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('企定'));
+      expect(check, findsOneWidget);
+      expect(calls, isEmpty);
+      await t.tap(check);
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('原地向右'));
+      expect(find.textContaining('已對上實錄軌跡'), findsNothing);
+      await t.tap(check);
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('鏡頭大致對準'));
+      await t.tap(check);
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('未能確認'));
+      await t.tap(check);
+      await t.pump();
+      seconds = 3;
+      location.events.add(fix(3, 0, 0, accuracy: 30));
+      await t.pump();
+      response.complete({
+        'degrees': 180.0,
+        'sampledAtMillis': at(3).millisecondsSinceEpoch,
+      });
+      await t.pumpAndSettle();
+      expect(calls.last, 'cancelStartHeading');
+      expect(speech.spoken.last, contains('定位暫時不足'));
+      expect(speech.spoken.join(), isNot(contains('原地向左')));
+      expect(check, findsNothing);
+      expect(find.textContaining('原地向右'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'start notes are available before GPS or camera and later marks are excluded',
+    (t) async {
+      final location = TestLocation(), speech = RecordingSpeaker();
+      addTearDown(location.events.close);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final methods = <String>[];
+      final playing = Completer<void>();
+      messenger.setMockMethodCallHandler(RouteNoteAudio.channel, (call) async {
+        methods.add(call.method);
+        if (call.method == 'play') await playing.future;
+        if (call.method == 'cancel' && !playing.isCompleted) playing.complete();
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(RouteNoteAudio.channel, null),
+      );
+      final start = OutdoorPoint(metres(0, 0), at(0), 3, 0);
+      final track = cornerRoute(
+        marks: [
+          OutdoorMark(
+            kind: OutdoorMarkKind.text,
+            point: start,
+            segment: 0,
+            pointIndex: 0,
+            text: '背向閘口，右手邊有扶手',
+          ),
+          OutdoorMark(
+            kind: OutdoorMarkKind.audio,
+            point: start,
+            segment: 0,
+            pointIndex: 0,
+            audio: RouteAudioNote.fromBytes(syntheticNoteWav()),
+          ),
+          OutdoorMark(
+            kind: OutdoorMarkKind.text,
+            point: OutdoorPoint(metres(9, 0), at(4), 3, 1),
+            segment: 0,
+            pointIndex: 0,
+            text: '下一個轉角',
+          ),
+        ],
+      );
+      final store = TestStore()..writes = 1;
+      final snapshot = await store.save(
+        'start',
+        '有起點線索',
+        OutdoorTrack.fromMap(track.toMap()),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: OutdoorReplayPage(
+            snapshot: snapshot,
+            settings: AppSettings.memory(),
+            location: location,
+            speaker: speech,
+            clock: () => elapsed(1),
+            wallClock: () => at(1),
+          ),
+        ),
+      );
+      expect(find.text('背向閘口，右手邊有扶手'), findsOneWidget);
+      expect(find.text('下一個轉角'), findsNothing);
+      await t.tap(find.text('讀出起點線索'));
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('背向閘口'));
+      await t.tap(find.text('播放起點錄音'));
+      await t.pump();
+      expect(methods, ['play']);
+      expect(location.starts, 0);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await t.pump();
+      expect(methods.last, 'cancel');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(location.starts, 0);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 
   testWidgets(
     'saved route guides, reads marks and withholds arrival until confirmed',

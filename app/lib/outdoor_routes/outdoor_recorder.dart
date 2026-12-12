@@ -51,6 +51,12 @@ class OutdoorRecorder {
       _segments.map((segment) => segment.map((point) => point.coordinate));
   Iterable<OutdoorMark> get marks => _marks;
   int get pointCount => _points;
+  bool get atStart =>
+      _points == 1 &&
+      _lastFix != null &&
+      !_hasGap &&
+      _lastFix!.coordinate.distanceTo(_segments.first.first.coordinate) <=
+          outdoorStartNoteRadius;
   int get markCount => _marks.length;
   bool get hasGap => _hasGap;
   bool get canCheckPause => _pauseAnchor != null;

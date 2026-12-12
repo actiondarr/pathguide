@@ -340,6 +340,49 @@ void main() {
 
     setUp(() => replay = OutdoorReplay(cornerRoute()));
 
+    test(
+      'a start bearing checks phone alignment without advancing GPS progress',
+      () {
+        expect(replay.startFacing(0, elapsed(0)), isNull);
+        walk(1, 0, 0, speed: 0);
+        expect(replay.startFacing(355, elapsed(1)), OutdoorFacing.right);
+        expect(replay.startFacing(180, elapsed(1)), OutdoorFacing.left);
+        expect(replay.startFacing(270, elapsed(1)), OutdoorFacing.opposite);
+        expect(replay.startFacing(90, elapsed(1)), OutdoorFacing.aligned);
+        expect(replay.state, OutdoorReplayState.checkingDirection);
+        expect(replay.along, 0);
+        expect(replay.nextTurn, isNull);
+        expect(replay.startFacing(90, elapsed(7)), isNull);
+        walk(8, 8, 0, course: 90);
+        expect(replay.state, OutdoorReplayState.following);
+        expect(replay.startFacing(180, elapsed(8)), isNull);
+      },
+    );
+
+    test('uncertain start geometry, movement and poor or withdrawn fixes suppress facing', () {
+      for (final track in [
+        routeWith([(0, 0), (6, 0), (6, 8), (6, 20)]),
+        routeWith([(0, 0), (3, 0), (4, 0), (4, 20)]),
+        cornerRoute(accuracy: 12),
+      ]) {
+        replay = OutdoorReplay(track);
+        walk(1, 0, 0, speed: 0);
+        expect(replay.startFacing(0, elapsed(1)), isNull);
+      }
+      replay = OutdoorReplay(cornerRoute());
+      walk(1, 0, 0, speed: 1.5);
+      expect(replay.canCheckFacing(elapsed(1)), isFalse);
+      walk(2, 0, 0, speed: 0, accuracy: 9);
+      expect(replay.canCheckFacing(elapsed(2)), isFalse);
+      walk(3, 0, 0, speed: 0);
+      for (final invalid in [double.nan, -1.0, 360.0, 61.0, 240.0]) {
+        expect(replay.startFacing(invalid, elapsed(3)), isNull);
+      }
+      expect(replay.startFacing(0, elapsed(3)), OutdoorFacing.right);
+      replay.suspend(OutdoorReplayState.paused);
+      expect(replay.startFacing(0, elapsed(4)), isNull);
+    });
+
     test('wrong start and wrong direction cannot start progress', () {
       walk(1, 25, 0);
       expect(replay.state, OutdoorReplayState.wrongStart);

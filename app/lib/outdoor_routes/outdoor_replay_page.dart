@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../feedback/feedback_page.dart';
 import '../feedback/feedback_trace.dart';
@@ -59,7 +60,125 @@ class OutdoorReplayPage extends StatefulWidget {
 
 class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
   late final _track = widget.snapshot.document.outdoor!;
+  late final _startNotes = _track.startNotes.toList();
+  bool get _showStartNotes =>
+      _startNotes.isNotEmpty &&
+      widget.snapshot.published &&
+      _track.draftReason == null &&
+      (_replay == null ||
+          _replay!.state == OutdoorReplayState.checkingDirection);
+  bool _canPlay(OutdoorMark mark) =>
+      (_showStartNotes && _startNotes.contains(mark)) ||
+      (_replay?.nearbyMarks.contains(mark) ?? false);
   OutdoorReplay? _replay;
+  static const _navigation = MethodChannel('hk.pathguide/navigation');
+  int _headingEpoch = 0;
+  bool _checkingHeading = false;
+  String? _headingMessage;
+  Timer? _headingExpiry;
+
+  void _clearHeading() {
+    ++_headingEpoch;
+    _headingExpiry?.cancel();
+    if (_checkingHeading) {
+      unawaited(
+        _navigation
+            .invokeMethod<void>('cancelStartHeading')
+            .catchError((Object _) {}),
+      );
+    }
+    _checkingHeading = false;
+    if (_fallbackAnnouncement == _headingMessage) _fallbackAnnouncement = null;
+    _headingMessage = null;
+  }
+
+  Future<void> _checkHeading() async {
+    final replay = _replay!;
+    if (!_active || _checkingHeading) return;
+    if (!replay.canCheckFacing(now)) {
+      _change(() => replay.tick(now));
+      if (replay.state == OutdoorReplayState.checkingDirection) {
+        unawaited(
+          say(
+            tr(
+              '未能確認你喺起點企定。請核對起點地標，等候精確定位再試。',
+              'Cannot confirm you are stationary at the start. Check the landmark and wait for a precise fix before retrying.',
+            ),
+            isCurrent: () =>
+                replay.state == OutdoorReplayState.checkingDirection,
+          ),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _clearHeading();
+      _checkingHeading = true;
+    });
+    final ticket = _headingEpoch, started = wallTime;
+    if (_playing != null) await _stopAudio();
+    bool current() => mounted && _active && ticket == _headingEpoch;
+    if (!current()) return;
+    OutdoorFacing? facing;
+    try {
+      final result = await _navigation
+          .invokeMapMethod<String, dynamic>('checkStartHeading')
+          .timeout(const Duration(seconds: 7));
+      if (!current()) return;
+      final timestamp = result?['sampledAtMillis'],
+          degrees = result?['degrees'];
+      if (timestamp is int && degrees is num) {
+        final sample = DateTime.fromMillisecondsSinceEpoch(
+          timestamp,
+          isUtc: true,
+        );
+        final age = wallTime.difference(sample);
+        if (!sample.isBefore(started) &&
+            !age.isNegative &&
+            age <= const Duration(seconds: 1)) {
+          facing = replay.startFacing(degrees.toDouble(), now);
+        }
+      }
+    } catch (_) {
+      // Missing sensors, cancellation and timeouts give no direction.
+    }
+    if (!current()) return;
+    final message = switch (facing) {
+      OutdoorFacing.left => tr(
+        '起步方向喺鏡頭左邊。請原地向左慢慢轉，再核對。',
+        'The recorded start is to the left of the camera. Turn slowly left in place and check again.',
+      ),
+      OutdoorFacing.right => tr(
+        '起步方向喺鏡頭右邊。請原地向右慢慢轉，再核對。',
+        'The recorded start is to the right of the camera. Turn slowly right in place and check again.',
+      ),
+      OutdoorFacing.opposite => tr(
+        '鏡頭同起步方向大致相反。請企定核對起點地標。',
+        'The camera faces roughly opposite the recorded direction. Stay still and check the starting landmark.',
+      ),
+      OutdoorFacing.aligned => tr(
+        '鏡頭大致對準起步方向。請自行核對地標同前路，行進方向仍待確認。',
+        'Camera roughly aligned. Check the landmark and path yourself. Walking direction is still unconfirmed.',
+      ),
+      null => tr(
+        '未能確認鏡頭朝向。請直立手機再試，或搵同行者核對。',
+        'Camera direction uncertain. Hold the phone upright and retry or check with a companion.',
+      ),
+    };
+    setState(() {
+      _checkingHeading = false;
+      _headingMessage = message;
+    });
+    _headingExpiry = Timer(const Duration(seconds: 4), () {
+      if (current()) setState(_clearHeading);
+    });
+    await say(
+      message,
+      isCurrent: () =>
+          current() && (facing == null || replay.canCheckFacing(now)),
+    );
+  }
+
   final _audio = RouteNoteAudio();
   OutdoorMark? _playing;
   String? _audioError;
@@ -322,6 +441,10 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
 
   void _repeat() {
     final replay = _replay!;
+    if (_headingMessage != null) {
+      unawaited(_checkHeading());
+      return;
+    }
     setState(() => replay.tick(now));
     if (_playing != null) unawaited(_stopAudio());
     final turn = replay.nextTurn, state = replay.state;
@@ -413,10 +536,16 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
       '目前未喺錄製起點。請返回當日錄製嘅起點再試。',
       'You are away from the recorded start. Return there and try again.',
     ),
-    OutdoorReplayState.checkingDirection => tr(
-      '已接近起點。喺安全情況下，沿當日錄製方向行幾步，App 會核對方向。',
-      'Near the start. When safe, take a few steps in the recorded direction to check it.',
-    ),
+    OutdoorReplayState.checkingDirection =>
+      _replay!.hasDepartureBearing
+          ? tr(
+              '接近起點，行進方向未確認。請企定，手機直立，背面朝前，按「核對起步方向」。',
+              'Near the start. Walking direction unconfirmed. Stand still, phone upright with its back facing forward. Tap Check start direction.',
+            )
+          : tr(
+              '接近起點。起步軌跡唔夠清晰，未能判斷朝向。請企定，核對起點地標或搵同行者幫手。',
+              'Near the start. The recorded path does not give a clear initial direction. Stand still and check the landmark or ask a companion.',
+            ),
     OutdoorReplayState.reverse => tr(
       '你可能沿反方向行緊。請停低，核對當日錄製方向。',
       'You may be walking in reverse. Stop and check the recorded direction.',
@@ -476,6 +605,12 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
     final previous = replay.state, cue = replay.cue;
     final previousTurn = replay.nextTurn;
     setState(action);
+    if ((_checkingHeading || _headingMessage != null) &&
+        !replay.canCheckFacing(now)) {
+      _clearHeading();
+      unawaited(_voice.stopOwned(SpeechChannel.navigation));
+      announce = true;
+    }
     if (settings.feedbackEnabled && previous != replay.state) {
       _feedback.context = {
         ..._feedback.context,
@@ -495,7 +630,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
     if (_playing != null &&
         (previous != replay.state ||
             (replay.nextTurn != null && previousTurn == null) ||
-            !replay.nearbyMarks.contains(_playing))) {
+            !_canPlay(_playing!))) {
       unawaited(_stopAudio());
     }
     if (!announce && previous == replay.state && cue == replay.cue) return;
@@ -563,6 +698,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
 
   @override
   void onForegroundChanged(bool enabled) {
+    if (!enabled && _playing != null) setState(() => unawaited(_stopAudio()));
     if (!enabled && _replay != null) {
       _sceneEpoch++;
       _change(() => _replay!.suspend(OutdoorReplayState.paused));
@@ -592,9 +728,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
   }
 
   Future<void> _playAudio(OutdoorMark mark) async {
-    if (_playing != null ||
-        !foreground ||
-        !_replay!.nearbyMarks.contains(mark)) {
+    if (_playing != null || !foreground || !_canPlay(mark)) {
       return;
     }
     final ticket = ++_audioEpoch;
@@ -618,9 +752,50 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
     }
   }
 
+  Widget _audioButton(OutdoorMark mark, {bool start = false}) => OutlinedButton(
+    onPressed: _playing == mark
+        ? () => setState(() => unawaited(_stopAudio()))
+        : _playing == null && !_checkingHeading
+        ? () => _playAudio(mark)
+        : null,
+    child: Text(
+      _playing == mark
+          ? tr('停止播放', 'Stop playback')
+          : start
+          ? tr('播放起點錄音', 'Play start recording')
+          : tr('播放錄音備註', 'Play audio note'),
+    ),
+  );
+
+  Widget _startClues() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        header: true,
+        child: Text(tr('錄路時嘅起點線索', 'Recorded start clues')),
+      ),
+      for (final mark in _startNotes)
+        if (mark.text case final note?) ...[
+          Text(note),
+          OutlinedButton(
+            onPressed: _playing == null && !_checkingHeading
+                ? () => say(
+                    tr('起點線索，$note', 'Start clue. $note'),
+                    isCurrent: () => _showStartNotes,
+                  )
+                : null,
+            child: Text(tr('讀出起點線索', 'Read start clue')),
+          ),
+        ] else if (RouteNoteAudio.supported)
+          _audioButton(mark, start: true),
+      if (_audioError != null) Text(_audioError!),
+    ],
+  );
+
   Future<void> _back() async {
     if (_leaving) return;
     _leaving = true;
+    _clearHeading();
     await Future.wait([
       setLocating(false),
       _voice.stop(),
@@ -633,6 +808,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
   @override
   void dispose() {
     _leaving = true;
+    _clearHeading();
     settings.removeListener(_settingsChanged);
     _vision.removeListener(_visionChanged);
     _scene.removeListener(_refresh);
@@ -691,14 +867,30 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                   onPressed: _begin,
                   child: Text(tr('開始重行', 'Start replay')),
                 ),
+              if (replay == null && _showStartNotes) _startClues(),
               if (replay != null && state != null) ...[
                 Text(_status(state)),
-                if (_fallbackAnnouncement != null && liveFallback(context))
+                if (_fallbackAnnouncement != null &&
+                    _fallbackAnnouncement != _headingMessage &&
+                    liveFallback(context))
                   Semantics(
                     liveRegion: true,
                     child: Text(_fallbackAnnouncement!),
                   ),
                 if (state != OutdoorReplayState.arrived) ...[
+                  if (state == OutdoorReplayState.checkingDirection &&
+                      replay.hasDepartureBearing) ...[
+                    FilledButton(
+                      onPressed: _checkingHeading ? null : _checkHeading,
+                      child: Text(
+                        _checkingHeading
+                            ? tr('核對緊鏡頭朝向', 'Checking camera direction')
+                            : tr('核對起步方向', 'Check start direction'),
+                      ),
+                    ),
+                    if (_headingMessage case final message?)
+                      Text(message).withLiveStatus(liveFallback(context)),
+                  ],
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
@@ -707,6 +899,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                       label: Text(tr('重聽下一步', 'Repeat next step')),
                     ),
                   ),
+                  if (_showStartNotes) _startClues(),
                   if (_sceneSupported) ...[
                     SwitchListTile(
                       title: Text(tr('場景描述', 'Scene descriptions')),
@@ -756,18 +949,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                       ),
                   ] else if (mark.audio != null)
                     if (RouteNoteAudio.supported)
-                      OutlinedButton(
-                        onPressed: _playing == mark
-                            ? () => setState(() => unawaited(_stopAudio()))
-                            : _playing == null
-                            ? () => _playAudio(mark)
-                            : null,
-                        child: Text(
-                          _playing == mark
-                              ? tr('停止播放', 'Stop playback')
-                              : tr('播放錄音備註', 'Play audio note'),
-                        ),
-                      )
+                      _audioButton(mark)
                     else
                       const SizedBox.shrink()
                   else
@@ -777,7 +959,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                         'Landmark, ${_markName(mark)}',
                       ),
                     ),
-                if (_audioError != null) Text(_audioError!),
+                if (!_showStartNotes && _audioError != null) Text(_audioError!),
                 if (replay.canConfirmEnd)
                   FilledButton(
                     onPressed: _confirmEnd,

@@ -4,6 +4,8 @@ import '../navigation/navigation_models.dart';
 import '../navigation/route_progress.dart';
 import 'outdoor_track.dart';
 
+enum OutdoorFacing { left, right, opposite, aligned }
+
 enum OutdoorReplayState {
   waiting,
   wrongStart,
@@ -98,6 +100,53 @@ class OutdoorReplay {
   OutdoorPoint get _start => _track.segments.single.first;
   OutdoorPoint get _end => _track.segments.single.last;
 
+  // Direction of the recorded departure, independent of the phone's facing.
+  late final double? _departure = _departureBearing();
+  bool _stationaryAtStart = false;
+  bool get hasDepartureBearing => _departure != null;
+
+  double? _departureBearing() {
+    final points = _track.segments.single;
+    if (_start.accuracy > 8) return null;
+    double? first;
+    for (var i = 1; i < points.length && geometry.cumulative[i] <= 30; i++) {
+      final from = points[i - 1], to = points[i];
+      if (to.accuracy > 8 || from.coordinate.distanceTo(to.coordinate) < 3) {
+        return null;
+      }
+      final leg = outdoorBearing(from.coordinate, to.coordinate);
+      first ??= leg;
+      if (outdoorTurn(first, leg).abs() > 25) return null;
+      final span = _start.coordinate.distanceTo(to.coordinate);
+      if (i >= 2 &&
+          span >= math.max(12, 1.5 * (_start.accuracy + to.accuracy))) {
+        return outdoorBearing(_start.coordinate, to.coordinate);
+      }
+    }
+    return null;
+  }
+
+  bool canCheckFacing(Duration now) =>
+      state == OutdoorReplayState.checkingDirection &&
+      _stationaryAtStart &&
+      _departure != null &&
+      _lastFixAt != null &&
+      now - _lastFixAt! <= outdoorFixAge;
+
+  OutdoorFacing? startFacing(double heading, Duration now) {
+    if (!canCheckFacing(now) ||
+        !heading.isFinite ||
+        heading < 0 ||
+        heading >= 360) {
+      return null;
+    }
+    final delta = outdoorTurn(heading, _departure!);
+    if (delta.abs() <= 20) return OutdoorFacing.aligned;
+    if (delta.abs() >= 160) return OutdoorFacing.opposite;
+    if (delta.abs() < 35 || delta.abs() > 145) return null;
+    return delta > 0 ? OutdoorFacing.right : OutdoorFacing.left;
+  }
+
   ({int metres, bool left})? nextTurn;
   int? _currentTurn;
   List<OutdoorMark> nearbyMarks = const [];
@@ -106,6 +155,7 @@ class OutdoorReplay {
   void suspend(OutdoorReplayState reason) {
     if (state == OutdoorReplayState.arrived) return;
     state = reason;
+    _stationaryAtStart = false;
     _startObservation = null;
     _motionAnchor = null;
     _lastFixAt = null;
@@ -172,6 +222,11 @@ class OutdoorReplay {
           ? _startAccuracy
           : fix.accuracy;
       state = OutdoorReplayState.checkingDirection;
+      _stationaryAtStart =
+          fix.accuracy <= 8 &&
+          fix.coordinate.distanceTo(_start.coordinate) <= 6 &&
+          (fix.speed == null ||
+              (validOutdoorSpeed(fix.speed!) && fix.speed! <= 0.3));
       final movement = _startObservation!.distanceTo(fix.coordinate);
       final course =
           _walkingCourse(fix) ??

@@ -35,7 +35,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMotionUsageDescription</key>
-	<string>場景分析用手機轉向和穩定狀態。商場導航結合步行訊號和相機畫面辨認位置。動作資料只在操作期間使用。</string>
+	<string>戶外重行按需核對鏡頭朝向。場景分析用手機轉向和穩定狀態。商場導航結合步行訊號和相機畫面辨認位置。動作資料只在操作期間使用。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>領路通使用相機作物件及文字辨識、室內錄路和定位，以及本機表面測距。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

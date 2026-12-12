@@ -89,6 +89,16 @@ class _OutdoorRecordingPageState
       '等緊新鮮同精確嘅 GPS 定位。請喺開揚位置稍等。',
       'Waiting for a fresh, precise GPS fix. Wait in an open area.',
     ),
+    OutdoorRecordingState.recording when _recorder.atStart =>
+      RouteNoteAudio.supported
+          ? tr(
+              'GPS 定位已確認，錄製中。可按「文字」或「錄音」記低起點地標同面向。',
+              'GPS fix confirmed. Recording. Use Text or Audio to note a starting landmark and which way to face.',
+            )
+          : tr(
+              'GPS 定位已確認，錄製中。可按「文字」記低起點地標同面向。',
+              'GPS fix confirmed. Recording. Use Text to note a starting landmark and which way to face.',
+            ),
     OutdoorRecordingState.recording => tr(
       'GPS 定位已確認，錄製中。',
       'GPS fix confirmed. Recording.',
