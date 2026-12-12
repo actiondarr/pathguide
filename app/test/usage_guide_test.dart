@@ -9,11 +9,11 @@ import 'package:pathguide/ui/usage_guide.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const newChineseSafety = '基本辨識只提示物件名稱，沒有辨識結果不代表前方安全；不提供扶手電梯方向或避障指令。';
+  const newChineseSafety = '基本辨識提示物件名稱及可確認的畫面方位，沒有辨識結果不代表前方安全；不提供扶手電梯方向或避障指令。';
   const newChineseRange = '站定後才開始';
   const newChineseUnknown = '缺乏可靠深度時顯示「距離未知」，不可用作避障。';
   const newEnglishSafety =
-      'Basic recognition names objects; it does not determine escalator direction or provide obstacle avoidance.';
+      'Basic recognition names objects and gives positions in the frame when available. It does not determine escalator direction or provide obstacle avoidance.';
   const newEnglishRange = 'Stand still before starting.';
   const newEnglishUnknown =
       'Without reliable depth, the result is Range unknown.';
@@ -70,6 +70,7 @@ void main() {
     expect(text, contains('設定 → 開發測試'));
     expect(text, contains(newChineseUnknown));
     expect(text, contains('可讀原文同找字詞'));
+    expect(text, contains('預選室內路線'));
     expect(text, contains('自行開啟「室內導航」'));
     expect(text, isNot(contains('我的路線')));
     expect(text, isNot(contains(staleChinese)));
@@ -87,6 +88,7 @@ void main() {
     expect(text, contains('Settings → Developer testing'));
     expect(text, contains(newEnglishUnknown));
     expect(text, contains('read the original text or find words'));
+    expect(text, contains('Check entrance or finish'));
     expect(text, contains('open Indoor navigation yourself'));
     expect(text, isNot(contains('open My routes')));
     expect(text, isNot(contains(staleEnglish)));

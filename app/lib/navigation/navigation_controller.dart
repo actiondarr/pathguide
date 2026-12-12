@@ -361,6 +361,11 @@ class NavigationController extends ChangeNotifier {
     await _calculate(true);
   }
 
+  bool get canConfirmEntrance =>
+      state == NavigationState.nearby &&
+      session != null &&
+      fix?.usable(clock(), rules) == true;
+
   String nextInstruction() {
     if ((state != NavigationState.navigating &&
             state != NavigationState.nearby) ||

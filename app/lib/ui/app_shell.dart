@@ -166,6 +166,22 @@ class _AppShellState extends State<AppShell> {
     MaterialPageRoute(builder: (_) => MallPage(settings: widget.settings)),
   );
 
+  Future<MallPlan?> _chooseIndoor() => Navigator.of(context).push<MallPlan>(
+    MaterialPageRoute(
+      builder: (_) => MallPage(settings: widget.settings, planning: true),
+    ),
+  );
+
+  void _continueIndoor(MallPlan? plan) {
+    if (!mounted || _section != AppSection.outdoor || _navigationTask) return;
+    _select(AppSection.navigation);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => MallPage(settings: widget.settings, initialPlan: plan),
+      ),
+    );
+  }
+
   void _openAccount() => setState(() => _accountVisible = true);
 
   Widget _page() => switch (_section) {
@@ -198,6 +214,8 @@ class _AppShellState extends State<AppShell> {
     ),
     AppSection.outdoor => NavigationPage(
       settings: widget.settings,
+      chooseIndoor: _outdoorTracksSupported ? _chooseIndoor : null,
+      onIndoor: _outdoorTracksSupported ? _continueIndoor : null,
       onTaskChanged: (active) => _navigationTask = active,
       speechSuspended: _confirmingNavigationExit,
       onBack: () => _select(AppSection.outdoorMenu),

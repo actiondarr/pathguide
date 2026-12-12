@@ -9,16 +9,30 @@ import 'mall_recording.dart';
 import 'mall_store.dart';
 import 'mall_widgets.dart';
 
+/// In-memory selection for one outdoor trip. No camera data or GPS coordinates.
+typedef MallPlan = ({
+  String mapId,
+  int version,
+  int revision,
+  String startId,
+  String shopId,
+  String summary,
+});
+
 class MallPage extends StatefulWidget {
   const MallPage({
     super.key,
     required this.settings,
     this.openStore,
+    this.planning = false,
+    this.initialPlan,
     this.previewBuilder,
   });
 
   final AppSettings settings;
   final Future<MallStore> Function()? openStore;
+  final bool planning;
+  final MallPlan? initialPlan;
   final WidgetBuilder? previewBuilder;
 
   @override
@@ -27,13 +41,35 @@ class MallPage extends StatefulWidget {
 
 class _MallPageState extends State<MallPage> {
   late Future<(MallStore, List<RouteLibraryEntry>)> _library = _load();
+  late MallPlan? _pending = widget.initialPlan;
   bool _opening = false;
   String? _notice;
   String t(String zh, String en) => mallText(widget.settings, zh, en);
 
   Future<(MallStore, List<RouteLibraryEntry>)> _load() async {
     final store = await (widget.openStore?.call() ?? MallStore.open());
-    return (store, await store.list());
+    final entries = await store.list();
+    final plan = _pending;
+    if (plan != null && mounted) {
+      _pending = null;
+      final entry = entries
+          .where((e) => e.id == plan.mapId && e.problem == null)
+          .firstOrNull;
+      if (entry == null) {
+        _notice = t(
+          '未能核對預選商場，請重新選擇。',
+          'Could not verify your selected mall. Choose again.',
+        );
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+            _open(store, entry, plan: plan);
+          }
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    }
+    return (store, entries);
   }
 
   void _refreshLibrary() {
@@ -43,7 +79,11 @@ class _MallPageState extends State<MallPage> {
     });
   }
 
-  Future<void> _open(MallStore store, RouteLibraryEntry entry) async {
+  Future<void> _open(
+    MallStore store,
+    RouteLibraryEntry entry, {
+    MallPlan? plan,
+  }) async {
     if (_opening) return;
     setState(() {
       _opening = true;
@@ -52,9 +92,22 @@ class _MallPageState extends State<MallPage> {
     try {
       final saved = await store.read(entry);
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
+      if (plan != null &&
+          (saved.version != plan.version ||
+              saved.revision != plan.revision ||
+              !saved.map.startingApproaches.contains(plan.startId) ||
+              saved.map.route(plan.startId, plan.shopId) == null)) {
+        _notice = t(
+          '商場路網已更改，請重新選擇起點及店舖。',
+          'Mall map changed. Choose your start and shop again.',
+        );
+        return;
+      }
+      final selection = await Navigator.of(context).push<MallPlan>(
         MaterialPageRoute(
           builder: (_) => _MallSearchPage(
+            planning: widget.planning,
+            initialPlan: plan,
             settings: widget.settings,
             store: store,
             initial: saved,
@@ -62,7 +115,12 @@ class _MallPageState extends State<MallPage> {
           ),
         ),
       );
-      if (mounted) _refreshLibrary();
+      if (!mounted) return;
+      if (widget.planning && selection != null) {
+        Navigator.of(context).pop(selection);
+      } else {
+        _refreshLibrary();
+      }
     } catch (_) {
       if (mounted) {
         _notice = t(
@@ -77,7 +135,13 @@ class _MallPageState extends State<MallPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(t('商場搵舖', 'Find a shop'))),
+    appBar: AppBar(
+      title: Text(
+        widget.planning
+            ? t('預選室內路線', 'Plan indoor route')
+            : t('商場搵舖', 'Find a shop'),
+      ),
+    ),
     body: SafeArea(
       child: FutureBuilder(
         future: _library,
@@ -102,6 +166,13 @@ class _MallPageState extends State<MallPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.planning)
+                Text(
+                  t(
+                    '請自行核對戶外目的地同商場入口。預選唔會啟動相機或更改戶外目的地。',
+                    'Check the outdoor destination and mall entrance yourself. Planning will not start the camera or change your outdoor destination.',
+                  ),
+                ),
               if (_notice != null)
                 Semantics(liveRegion: true, child: Text(_notice!)),
               if (entries.isEmpty)
@@ -118,21 +189,22 @@ class _MallPageState extends State<MallPage> {
                       ? () => _open(store, entry)
                       : null,
                 ),
-              FilledButton(
-                onPressed: _opening
-                    ? null
-                    : () async {
-                        final saved = await _record(
-                          context,
-                          widget.settings,
-                          store,
-                          widget.previewBuilder,
-                          existingNames: entries.map((entry) => entry.name),
-                        );
-                        if (mounted && saved != null) _refreshLibrary();
-                      },
-                child: Text(t('新增商場並錄路', 'Add mall and record')),
-              ),
+              if (!widget.planning)
+                FilledButton(
+                  onPressed: _opening
+                      ? null
+                      : () async {
+                          final saved = await _record(
+                            context,
+                            widget.settings,
+                            store,
+                            widget.previewBuilder,
+                            existingNames: entries.map((entry) => entry.name),
+                          );
+                          if (mounted && saved != null) _refreshLibrary();
+                        },
+                  child: Text(t('新增商場並錄路', 'Add mall and record')),
+                ),
             ],
           );
         },
@@ -290,6 +362,8 @@ class _MallSetupDialogState extends State<_MallSetupDialog> {
 
 class _MallSearchPage extends StatefulWidget {
   const _MallSearchPage({
+    required this.planning,
+    this.initialPlan,
     required this.settings,
     required this.store,
     required this.initial,
@@ -298,6 +372,8 @@ class _MallSearchPage extends StatefulWidget {
   final AppSettings settings;
   final MallStore store;
   final MallSavedMap initial;
+  final bool planning;
+  final MallPlan? initialPlan;
   final WidgetBuilder? previewBuilder;
 
   @override
@@ -306,8 +382,9 @@ class _MallSearchPage extends StatefulWidget {
 
 class _MallSearchPageState extends State<_MallSearchPage> {
   late MallSavedMap _saved = widget.initial;
-  late String _start = _saved.map.starts.keys.first;
-  String? _shop;
+  late String _start =
+      widget.initialPlan?.startId ?? _saved.map.starts.keys.first;
+  late String? _shop = widget.initialPlan?.shopId;
   String _query = '';
   MallMap get _map => _saved.map;
   String t(String zh, String en) => mallText(widget.settings, zh, en);
@@ -349,6 +426,21 @@ class _MallSearchPageState extends State<_MallSearchPage> {
   }
 
   Future<void> _guide(MallShop shop) async {
+    if (widget.planning) {
+      final MallPlan plan = (
+        mapId: _map.id,
+        version: _saved.version,
+        revision: _saved.revision,
+        startId: _start,
+        shopId: shop.id,
+        summary: t(
+          '${_map.name}，起點：${_startLabel(_start)}。目的地：${_shopLabel(shop)}。',
+          '${_map.name}. Start: ${_startLabel(_start)}. Destination: ${_shopLabel(shop)}.',
+        ),
+      );
+      Navigator.of(context).pop(plan);
+      return;
+    }
     final saved = await Navigator.of(context).push<MallSavedMap>(
       MaterialPageRoute(
         builder: (_) => MallGuidancePage(
@@ -415,6 +507,16 @@ class _MallSearchPageState extends State<_MallSearchPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (widget.initialPlan != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  t(
+                    '戶外導航已結束。請核對商場、樓層及起點。按開始導航後會重新辨認位置同面向。',
+                    'Outdoor guidance ended. Check the mall, floor and start. Start guidance to verify your position and facing again.',
+                  ),
+                ),
+              ),
             DropdownButtonFormField<String>(
               initialValue: _start,
               isExpanded: true,
@@ -475,37 +577,43 @@ class _MallSearchPageState extends State<_MallSearchPage> {
                 ),
               FilledButton(
                 onPressed: () => _guide(shop),
-                child: Text(t('開始導航', 'Start guidance')),
+                child: Text(
+                  widget.planning
+                      ? t('選用這段室內路線', 'Use this indoor route')
+                      : t('開始導航', 'Start guidance'),
+                ),
               ),
             ],
             if (results.isEmpty)
               Text(t('搵唔到符合嘅已錄店舖。', 'No recorded shops match.')),
             for (final result in results) _result(result),
-            OutlinedButton(
-              onPressed: () async => _update(
-                await _record(
-                  context,
-                  widget.settings,
-                  widget.store,
-                  widget.previewBuilder,
-                  existing: _saved,
-                ),
-              ),
-              child: Text(t('補錄本商場', 'Extend this mall map')),
-            ),
-            for (final segment in _map.segments.values.where(
-              (edge) => edge.blocked,
-            ))
-              ListTile(
-                title: Text(
-                  t(
-                    '${_map.nodes[segment.fromId]!.name} 至 ${_map.nodes[segment.toId]!.name} 已封閉',
-                    '${_map.nodes[segment.fromId]!.name} to ${_map.nodes[segment.toId]!.name} is closed',
+            if (!widget.planning)
+              OutlinedButton(
+                onPressed: () async => _update(
+                  await _record(
+                    context,
+                    widget.settings,
+                    widget.store,
+                    widget.previewBuilder,
+                    existing: _saved,
                   ),
                 ),
-                subtitle: Text(t('核實後重新開放', 'Reopen after checking')),
-                onTap: () => _reopen(segment),
+                child: Text(t('補錄本商場', 'Extend this mall map')),
               ),
+            if (!widget.planning)
+              for (final segment in _map.segments.values.where(
+                (edge) => edge.blocked,
+              ))
+                ListTile(
+                  title: Text(
+                    t(
+                      '${_map.nodes[segment.fromId]!.name} 至 ${_map.nodes[segment.toId]!.name} 已封閉',
+                      '${_map.nodes[segment.fromId]!.name} to ${_map.nodes[segment.toId]!.name} is closed',
+                    ),
+                  ),
+                  subtitle: Text(t('核實後重新開放', 'Reopen after checking')),
+                  onTap: () => _reopen(segment),
+                ),
           ],
         ),
       ),
