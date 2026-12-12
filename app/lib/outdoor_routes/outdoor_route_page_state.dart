@@ -220,27 +220,33 @@ String outdoorDurationLabel(Duration duration, bool english) {
       : '$hour$minutes 分 $seconds 秒';
 }
 
-String outdoorDraftLabel(
-  OutdoorDraftReason? reason,
-  bool english,
-) => switch (reason) {
-  OutdoorDraftReason.noStart =>
-    english ? 'Draft. No reliable starting fix.' : '草稿。未取得可信嘅起點定位。',
-  OutdoorDraftReason.singlePoint =>
-    english ? 'Draft. Only one track point was accepted.' : '草稿。只記錄到起點一個軌跡點。',
-  OutdoorDraftReason.gap =>
-    english ? 'Draft. There is a gap in the recorded track.' : '草稿。錄製軌跡有缺口。',
-  OutdoorDraftReason.shortTrack =>
-    english
-        ? 'Draft. The continuous track is too short to check walking direction.'
-        : '草稿。連續軌跡太短，未能核對行進方向。',
-  OutdoorDraftReason.capacity =>
-    english
-        ? 'Draft. The recording reached its storage limit.'
-        : '草稿。錄製已達容量上限。',
-  null =>
-    english ? 'Ready to trial. Field verification pending.' : '資料齊備可試行。仍待實地驗證。',
-};
+String outdoorDraftLabel(OutdoorDraftReason? reason, bool english) =>
+    switch (reason) {
+      OutdoorDraftReason.noStart =>
+        english
+            ? 'Draft only. No replay without a reliable starting fix.'
+            : '草稿，未能重行。未取得可信嘅起點定位。',
+      OutdoorDraftReason.singlePoint =>
+        english
+            ? 'Draft only. Cannot replay a single point.'
+            : '草稿，未能重行。只記錄到起點一個軌跡點。',
+      OutdoorDraftReason.gap =>
+        english
+            ? 'Draft only. Cannot replay a track with a gap.'
+            : '草稿，未能重行。錄製軌跡有缺口。',
+      OutdoorDraftReason.shortTrack =>
+        english
+            ? 'Draft only. Replay unavailable. The track is too short to check walking direction.'
+            : '草稿，未能重行。連續軌跡太短，未能核對行進方向。',
+      OutdoorDraftReason.capacity =>
+        english
+            ? 'Draft only. Replay unavailable. The recording reached its storage limit.'
+            : '草稿，未能重行。錄製已達容量上限。',
+      null =>
+        english
+            ? 'Ready to trial. Field verification pending.'
+            : '資料齊備可試行。仍待實地驗證。',
+    };
 
 extension OutdoorStatusText on Text {
   Widget withLiveStatus(bool enabled) =>

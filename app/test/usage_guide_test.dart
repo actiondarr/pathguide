@@ -75,6 +75,8 @@ void main() {
     expect(text, contains('暫停導航並求助'));
     expect(text, contains('預選室內路線'));
     expect(text, contains('自行開啟「室內導航」'));
+    expect(text, contains('原地繼續'));
+    expect(text, contains('繼續錄草稿'));
     expect(text, isNot(contains('我的路線')));
     expect(text, isNot(contains(staleChinese)));
     expect(text, contains(closeLabel(AppLanguage.chinese)));
@@ -96,6 +98,8 @@ void main() {
     expect(text, contains('Pause guidance and get help'));
     expect(text, contains('Check entrance or finish'));
     expect(text, contains('open Indoor navigation yourself'));
+    expect(text, contains('Resume in place'));
+    expect(text, contains('Continue as draft'));
     expect(text, isNot(contains('open My routes')));
     expect(text, isNot(contains(staleEnglish)));
     expect(text, isNot(contains(newChineseSafety)));

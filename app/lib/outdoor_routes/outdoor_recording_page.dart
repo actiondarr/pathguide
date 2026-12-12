@@ -74,7 +74,17 @@ class _OutdoorRecordingPageState
     unawaited(setLocating(true, restart: true));
   }
 
-  String get _status => switch (_recorder.state) {
+  String get _status {
+    final message = _recordingStatus;
+    if (!_recorder.hasGap || _recorder.atCapacity) return message;
+    return message +
+        tr(
+          '軌跡有缺口，只可存草稿，未能重行。',
+          ' The track has a gap. Draft only, replay unavailable.',
+        );
+  }
+
+  String get _recordingStatus => switch (_recorder.state) {
     OutdoorRecordingState.waiting => tr(
       '等緊新鮮同精確嘅 GPS 定位。請喺開揚位置稍等。',
       'Waiting for a fresh, precise GPS fix. Wait in an open area.',
@@ -87,11 +97,37 @@ class _OutdoorRecordingPageState
       'GPS 定位不足。已保留可信位置，等緊定位恢復。',
       'GPS is too weak. The last reliable position was kept. Waiting for a new fix.',
     ),
+    OutdoorRecordingState.permission when _recorder.canCheckPause => tr(
+      '仍然暫停。請喺系統設定開啟精確定位，再按「原地繼續」。亦可結束並保存之前路段。',
+      'Still paused. Enable Precise Location in Settings, then choose Resume in place, or finish and save the earlier section.',
+    ),
     OutdoorRecordingState.permission => tr(
       '定位權限或精確定位未開啟。請檢查系統設定，再按繼續。',
       'Check location and Precise Location in Settings, then choose Resume.',
     ),
+    OutdoorRecordingState.paused when _recorder.canCheckPause => tr(
+      '錄製已暫停。請留喺原位，按「原地繼續」核對 GPS，或者結束並保存之前路段。',
+      'Paused. Stay here and choose Resume in place to check GPS, or finish and save the earlier section.',
+    ),
+    OutdoorRecordingState.paused
+        when _recorder.resumeAsDraft && !_recorder.hasGap =>
+      tr(
+        '已暫停。暫停前定位不足，繼續只可存草稿。可先結束並保存之前路段，再另外錄路。',
+        'Paused. The last fix was unreliable. Continuing will make this a draft. You can finish and save the earlier section and record the rest separately.',
+      ),
     OutdoorRecordingState.paused => tr('錄製已暫停。', 'Recording paused.'),
+    OutdoorRecordingState.checkingResume => tr(
+      '核對緊暫停位置，請企定。未恢復錄製。',
+      'Checking the pause location. Stand still. Recording is still paused.',
+    ),
+    OutdoorRecordingState.awayFromPause => tr(
+      'GPS 位置同暫停前唔吻合，仍然暫停。確認喺原位後再試，或者結束並保存之前路段。',
+      'GPS does not match. Still paused. Retry at the pause location or finish and save the earlier section.',
+    ),
+    OutdoorRecordingState.resumeFailed => tr(
+      '未能核對 GPS，仍然暫停。可喺原位再試，或者結束並保存之前路段。',
+      'Could not verify GPS. Still paused. Retry in place or finish and save the earlier section.',
+    ),
     OutdoorRecordingState.background => tr(
       '錄製曾因離開前景中斷。',
       'Recording was interrupted in the background.',
@@ -105,13 +141,28 @@ class _OutdoorRecordingPageState
   void _change(VoidCallback action, {bool announce = false}) {
     if (!mounted || _track != null || _exiting) return;
     final previous = _recorder.state;
+    final hadGap = _recorder.hasGap;
     setState(() {
       action();
       if (_recorder.state != previous) _markMessage = null;
     });
-    if (_recorder.atCapacity) unawaited(setLocating(false));
-    if ((announce || previous != _recorder.state) && !_noteOpen) {
-      unawaited(say(_status));
+    if (_recorder.atCapacity || _recorder.manuallyPaused) {
+      unawaited(setLocating(false));
+    }
+    if ((announce ||
+            previous != _recorder.state ||
+            hadGap != _recorder.hasGap) &&
+        !_noteOpen) {
+      final resumed =
+          previous == OutdoorRecordingState.checkingResume &&
+          _recorder.state == OutdoorRecordingState.recording;
+      unawaited(
+        say(
+          resumed
+              ? tr('GPS 位置吻合，已繼續錄製。', 'GPS matches. Recording resumed.')
+              : _status,
+        ),
+      );
     }
   }
 
@@ -129,7 +180,9 @@ class _OutdoorRecordingPageState
     if (_track != null || _exiting) return;
     if (!enabled) {
       _change(_recorder.background);
-    } else if (!_recorder.manuallyPaused && !_recorder.atCapacity) {
+    } else if (_recorder.manuallyPaused) {
+      unawaited(say(_status));
+    } else if (!_recorder.atCapacity) {
       _start();
     }
   }
@@ -141,7 +194,6 @@ class _OutdoorRecordingPageState
       return;
     }
     _change(() => _recorder.pause(now));
-    unawaited(setLocating(false));
   }
 
   String _title(OutdoorMarkKind kind) => tr(kind.zh, kind.en);
@@ -504,6 +556,16 @@ class _OutdoorRecordingPageState
     final resume =
         _recorder.manuallyPaused ||
         _recorder.state == OutdoorRecordingState.permission;
+    final checking = _recorder.checkingResume;
+    final pauseLabel = checking
+        ? tr('取消核對', 'Cancel check')
+        : _recorder.canCheckPause
+        ? tr('原地繼續', 'Resume in place')
+        : _recorder.resumeAsDraft
+        ? tr('繼續錄草稿', 'Continue as draft')
+        : resume
+        ? tr('繼續', 'Resume')
+        : tr('暫停', 'Pause');
     final actions = [
       (
         tr('撤銷', 'Undo'),
@@ -512,9 +574,13 @@ class _OutdoorRecordingPageState
         _recorder.markCount == 0 ? null : _undoMark,
       ),
       (
-        resume ? tr('繼續', 'Resume') : tr('暫停', 'Pause'),
-        resume ? tr('繼續', 'Resume') : tr('暫停', 'Pause'),
-        resume ? Icons.play_arrow : Icons.pause,
+        pauseLabel,
+        pauseLabel,
+        checking
+            ? Icons.close
+            : resume
+            ? Icons.play_arrow
+            : Icons.pause,
         _recorder.atCapacity ? null : _pauseResume,
       ),
       (
@@ -561,44 +627,53 @@ class _OutdoorRecordingPageState
                   ],
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final kind in kinds)
-                      SizedBox(
-                        width: width,
-                        child: _tile(
-                          _title(kind),
-                          _icons[kind]!,
-                          () {
-                            if (kind == OutdoorMarkKind.audio ||
-                                kind == OutdoorMarkKind.text) {
-                              unawaited(_editNote(kind));
-                            } else {
-                              _applyMark(kind);
-                            }
-                          },
-                          color: switch (kind) {
-                            OutdoorMarkKind.steps ||
-                            OutdoorMarkKind.junction ||
-                            OutdoorMarkKind.door ||
-                            OutdoorMarkKind.toilet => const Color(0xFF643D86),
-                            OutdoorMarkKind.subway ||
-                            OutdoorMarkKind.footbridge ||
-                            OutdoorMarkKind.busStop ||
-                            OutdoorMarkKind.parking => const Color(0xFF11655F),
-                            OutdoorMarkKind.bypassLeft ||
-                            OutdoorMarkKind.bypassRight => const Color(
-                              0xFF845022,
-                            ),
-                            OutdoorMarkKind.audio => const Color(0xFF983C4B),
-                            _ => const Color(0xFF325789),
-                          },
+                if (checking || resume)
+                  OutlinedButton.icon(
+                    onPressed: () => unawaited(say(_status)),
+                    icon: const Icon(Icons.volume_up),
+                    label: Text(tr('重聽錄製狀態', 'Repeat recording status')),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final kind in kinds)
+                        SizedBox(
+                          width: width,
+                          child: _tile(
+                            _title(kind),
+                            _icons[kind]!,
+                            () {
+                              if (kind == OutdoorMarkKind.audio ||
+                                  kind == OutdoorMarkKind.text) {
+                                unawaited(_editNote(kind));
+                              } else {
+                                _applyMark(kind);
+                              }
+                            },
+                            color: switch (kind) {
+                              OutdoorMarkKind.steps ||
+                              OutdoorMarkKind.junction ||
+                              OutdoorMarkKind.door ||
+                              OutdoorMarkKind.toilet => const Color(0xFF643D86),
+                              OutdoorMarkKind.subway ||
+                              OutdoorMarkKind.footbridge ||
+                              OutdoorMarkKind.busStop ||
+                              OutdoorMarkKind.parking => const Color(
+                                0xFF11655F,
+                              ),
+                              OutdoorMarkKind.bypassLeft ||
+                              OutdoorMarkKind.bypassRight => const Color(
+                                0xFF845022,
+                              ),
+                              OutdoorMarkKind.audio => const Color(0xFF983C4B),
+                              _ => const Color(0xFF325789),
+                            },
+                          ),
                         ),
-                      ),
-                  ],
-                ),
+                    ],
+                  ),
                 if (_markMessage case final message?)
                   Padding(
                     padding: const EdgeInsets.only(top: 5),

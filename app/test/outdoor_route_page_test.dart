@@ -363,7 +363,130 @@ void main() {
   );
 
   testWidgets(
-    'recording pauses and an app background return requests a new fix',
+    'VoiceOver explains an unmatched pause, retry and ready to replay before saving',
+    (t) async {
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            supportsAnnounce: true,
+          );
+      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      final location = TestLocation(), speech = RecordingSpeaker();
+      addTearDown(location.events.close);
+      var seconds = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: OutdoorRecordingPage(
+            settings: AppSettings.memory(),
+            location: location,
+            speaker: speech,
+            clock: () => elapsed(seconds),
+            wallClock: () => at(seconds),
+          ),
+        ),
+      );
+      await t.pump();
+      Future<void> tap(String label) async {
+        await t.tap(find.text(label));
+        await t.pumpAndSettle();
+      }
+
+      for (seconds = 0; seconds <= 15; seconds++) {
+        location.events.add(fix(seconds, seconds * 2, 0));
+      }
+      await t.pump();
+      t.takeAnnouncements();
+      await tap('暫停');
+      expect(t.takeAnnouncements().single.message, contains('原地繼續'));
+      expect(find.text('台階'), findsNothing);
+      seconds = 30;
+      await tap('原地繼續');
+      expect(t.takeAnnouncements().single.message, contains('未恢復錄製'));
+      expect(find.text('取消核對'), findsOneWidget);
+      seconds = 31;
+      location.events.add(fix(31, 75, 0, speed: 0));
+      await t.pumpAndSettle();
+      expect(location.stops, 2);
+      final mismatch = t.takeAnnouncements().single.message;
+      expect(mismatch, contains('唔吻合'));
+      expect(mismatch, contains('結束並保存之前路段'));
+      await tap('重聽錄製狀態');
+      expect(t.takeAnnouncements().single.message, mismatch);
+      await tap('原地繼續');
+      t.takeAnnouncements();
+      seconds = 32;
+      location.events.add(fix(32, 30, 0, speed: 0));
+      await t.pump();
+      expect(t.takeAnnouncements(), isEmpty);
+      seconds = 33;
+      location.events.add(fix(33, 30, 0, speed: 0));
+      await t.pumpAndSettle();
+      expect(t.takeAnnouncements().single.message, contains('已繼續錄製'));
+      expect(find.text('台階'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('錄製時間 0 分 16 秒')), findsOneWidget);
+      await tap('結束並保存');
+      expect(t.takeAnnouncements().single.message, contains('資料齊備可試行'));
+      expect(speech.spoken, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'English large text keeps pause recovery and save reachable after cancellation and timeout',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 568);
+      addTearDown(t.view.reset);
+      final location = TestLocation(), speech = RecordingSpeaker();
+      addTearDown(location.events.close);
+      var seconds = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: OutdoorRecordingPage(
+            settings: AppSettings.memory(language: AppLanguage.english),
+            location: location,
+            speaker: speech,
+            clock: () => elapsed(seconds),
+            wallClock: () => at(seconds),
+          ),
+        ),
+      );
+      await t.pump();
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await t.ensureVisible(target);
+        await t.pumpAndSettle();
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+
+      for (seconds = 0; seconds <= 15; seconds++) {
+        location.events.add(fix(seconds, seconds * 2, 0));
+      }
+      await t.pump();
+      await tap('Pause');
+      await tap('Resume in place');
+      await tap('Cancel check');
+      expect(location.stops, 2);
+      await tap('Resume in place');
+      seconds += 15;
+      await t.pump(const Duration(seconds: 15));
+      await t.pumpAndSettle();
+      expect(speech.spoken.last, contains('Still paused'));
+      expect(location.stops, 3);
+      expect(location.awake.last, isFalse);
+      await tap('Finish and save');
+      expect(speech.spoken.last, contains('Ready to trial'));
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'an expired pause reference warns before splitting and after a background return',
     (t) async {
       final location = TestLocation();
       addTearDown(location.events.close);
@@ -382,21 +505,24 @@ void main() {
       await t.pump();
       location.events.add(fix(0, 0, 0));
       await t.pump();
-      seconds = 5;
-      await t.pump(const Duration(seconds: 5));
+      seconds = 6;
+      await t.pump(const Duration(seconds: 6));
       await t.tap(find.text('暫停'));
       await t.pump();
       seconds = 14;
-      await t.pump(const Duration(seconds: 9));
-      expect(find.bySemanticsLabel(RegExp('錄製時間 0 分 5 秒')), findsOneWidget);
+      await t.pump(const Duration(seconds: 8));
+      expect(find.bySemanticsLabel(RegExp('錄製時間 0 分 6 秒')), findsOneWidget);
       expect(location.stops, 1);
-      await t.tap(find.text('繼續'));
+      expect(find.textContaining('繼續只可存草稿'), findsOneWidget);
+      expect(find.text('結束並保存'), findsOneWidget);
+      await t.tap(find.text('繼續錄草稿'));
       await t.pump();
       expect(location.starts, 2);
       seconds = 15;
       location.events.add(fix(15, 50, 0));
       await t.pump();
       expect(find.bySemanticsLabel(RegExp('軌跡點 2')), findsOneWidget);
+      expect(find.textContaining('未能重行'), findsOneWidget);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       await t.pump();
       expect(location.stops, 2);
@@ -413,6 +539,11 @@ void main() {
       await t.pump();
       expect(find.bySemanticsLabel(RegExp('累計距離 0 米')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('軌跡點 3')), findsOneWidget);
+      expect(find.textContaining('未能重行'), findsOneWidget);
+      await t.tap(find.text('結束並保存'));
+      await t.pump();
+      expect(find.textContaining('軌跡有缺口'), findsOneWidget);
+      expect(find.textContaining('未能重行'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await t.pump();
       expect(location.awake.last, isFalse);

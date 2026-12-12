@@ -11,6 +11,9 @@ enum OutdoorRecordingState {
   weak,
   permission,
   paused,
+  checkingResume,
+  awayFromPause,
+  resumeFailed,
   background,
   capacity,
 }
@@ -19,6 +22,9 @@ enum OutdoorMarkResult { added, noPosition, capacity, invalid }
 
 class OutdoorRecorder {
   static const _movementCandidateAge = Duration(seconds: 8);
+  static const _resumeAccuracy = 8.0;
+  static const _resumeRadius = 5.0;
+  static const _resumeTimeout = Duration(seconds: 15);
 
   final _segments = <List<OutdoorPoint>>[];
   final _marks = <OutdoorMark>[];
@@ -28,7 +34,9 @@ class OutdoorRecorder {
   bool _split = true, _hasGap = false;
   OutdoorRecordingState _state = OutdoorRecordingState.waiting;
   OutdoorPoint? _lastFix, _candidate;
-  DateTime? _lastSample;
+  OutdoorPoint? _pauseAnchor, _resumeCandidate;
+  late Duration _checkingSince;
+  DateTime? _lastSample, _markFrom;
   Duration? _lastFixAt, _activeSince;
   Duration _elapsed = Duration.zero;
   double? _speed;
@@ -44,7 +52,13 @@ class OutdoorRecorder {
   Iterable<OutdoorMark> get marks => _marks;
   int get pointCount => _points;
   int get markCount => _marks.length;
-  bool get manuallyPaused => _state == OutdoorRecordingState.paused;
+  bool get hasGap => _hasGap;
+  bool get canCheckPause => _pauseAnchor != null;
+  bool get resumeAsDraft => manuallyPaused && !canCheckPause && _points > 0;
+  bool get checkingResume => _state == OutdoorRecordingState.checkingResume;
+  bool get manuallyPaused =>
+      _state == OutdoorRecordingState.paused ||
+      (_pauseAnchor != null && !checkingResume);
   bool get atCapacity => _state == OutdoorRecordingState.capacity;
 
   Duration elapsedAt(Duration now) =>
@@ -56,13 +70,29 @@ class OutdoorRecorder {
   }
 
   void pause(Duration now) {
-    if (atCapacity) return;
+    if (atCapacity || manuallyPaused) return;
+    if (!checkingResume) {
+      final last = _lastFix;
+      _pauseAnchor =
+          last != null &&
+              !_hasGap &&
+              last.accuracy <= _resumeAccuracy &&
+              now - _lastFixAt! <= outdoorFixAge
+          ? last
+          : null;
+    }
     _stopClock(now);
     _interrupt(OutdoorRecordingState.paused, hasGap: false);
   }
 
   void resume(Duration now) {
     if (atCapacity) return;
+    if (_pauseAnchor != null) {
+      _state = OutdoorRecordingState.checkingResume;
+      _checkingSince = now;
+      _resumeCandidate = null;
+      return;
+    }
     if (manuallyPaused && _points != 0) {
       _activeSince = now;
       _hasGap = true;
@@ -70,14 +100,64 @@ class OutdoorRecorder {
     _state = OutdoorRecordingState.waiting;
   }
 
+  void _checkResume(LocationFix fix, Duration now, Duration age) {
+    if (age.isNegative ||
+        now - age < _checkingSince ||
+        fix.receivedAt < _checkingSince) {
+      return;
+    }
+    final point = OutdoorPoint.fromFix(fix, null);
+    if (point.accuracy > _resumeAccuracy) {
+      _resumeCandidate = null;
+      return;
+    }
+    if (_pauseAnchor!.coordinate.distanceTo(point.coordinate) > _resumeRadius) {
+      _state = OutdoorRecordingState.awayFromPause;
+      _resumeCandidate = null;
+      return;
+    }
+    final speed = fix.speed;
+    if (speed != null && (!validOutdoorSpeed(speed) || speed > 0.30)) {
+      _resumeCandidate = null;
+      return;
+    }
+    final first = _resumeCandidate;
+    if (first == null ||
+        point.time.difference(first.time) > outdoorFixAge ||
+        first.coordinate.distanceTo(point.coordinate) > 3) {
+      _resumeCandidate = point;
+      return;
+    }
+    if (point.time.difference(first.time) < const Duration(seconds: 1)) return;
+
+    // Resume at the last recorded vertex. The two checks are observations,
+    // not extra track points or movement during the pause.
+    _pauseAnchor = _resumeCandidate = null;
+    _split = false;
+    _lastFix = point;
+    _lastFixAt = now - age;
+    _markFrom = point.time;
+    _activeSince = now;
+    _state = OutdoorRecordingState.recording;
+  }
+
   void background() {
-    if (!manuallyPaused && !atCapacity) {
+    if (checkingResume) {
+      _interrupt(OutdoorRecordingState.paused, hasGap: false);
+    } else if (!manuallyPaused && !atCapacity) {
       _interrupt(OutdoorRecordingState.background);
     }
   }
 
   void unavailable({required bool permission}) {
-    if (!manuallyPaused && !atCapacity) {
+    if (checkingResume) {
+      _interrupt(
+        permission
+            ? OutdoorRecordingState.permission
+            : OutdoorRecordingState.resumeFailed,
+        hasGap: false,
+      );
+    } else if (!manuallyPaused && !atCapacity) {
       _interrupt(
         permission
             ? OutdoorRecordingState.permission
@@ -90,13 +170,16 @@ class OutdoorRecorder {
     _hasGap |= hasGap && _points > 0;
     _state = state;
     _split = true;
-    _lastFix = _candidate = null;
+    _lastFix = _candidate = _resumeCandidate = null;
     _lastFixAt = null;
     _speed = null;
     _stillFixes = 0;
   }
 
   void tick(Duration now) {
+    if (checkingResume && now - _checkingSince >= _resumeTimeout) {
+      _interrupt(OutdoorRecordingState.resumeFailed, hasGap: false);
+    }
     final last = _lastFixAt;
     if (last != null && now - last >= outdoorRecordingLoss) {
       _interrupt(OutdoorRecordingState.weak);
@@ -104,12 +187,12 @@ class OutdoorRecorder {
   }
 
   void fix(LocationFix fix, Duration now, DateTime wallTime) {
+    tick(now);
     if (manuallyPaused ||
         atCapacity ||
         _state == OutdoorRecordingState.background) {
       return;
     }
-    tick(now);
     final sample = fix.sampledAt;
     // A queued or duplicate fix cannot replace the last observation or bridge a gap.
     if (sample == null ||
@@ -120,10 +203,19 @@ class OutdoorRecorder {
     if (age > outdoorFixAge || age < const Duration(seconds: -1)) return;
     if (!usableOutdoorFix(fix, now, wallTime)) {
       _lastSample = sample;
+      if (checkingResume) {
+        _resumeCandidate = null;
+        return;
+      }
       _interrupt(OutdoorRecordingState.weak);
       return;
     }
     _lastSample = sample;
+
+    if (checkingResume) {
+      _checkResume(fix, now, age);
+      return;
+    }
 
     if (_lastFix != null &&
         sample.difference(_lastFix!.time) > outdoorReplayLoss) {
@@ -296,6 +388,7 @@ class OutdoorRecorder {
     // Notes use the position when the action was started and cannot cross an
     // interruption while the keyboard or microphone is open.
     if (_state != OutdoorRecordingState.recording ||
+        (_markFrom != null && mark.point.time.isBefore(_markFrom!)) ||
         mark.segment != _segments.length - 1) {
       return OutdoorMarkResult.noPosition;
     }
