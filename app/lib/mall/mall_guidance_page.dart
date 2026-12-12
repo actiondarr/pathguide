@@ -100,10 +100,16 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   }
 
   Future<void> _start() async {
+    await _camera.start(_saved.map.id, _saved.version, walking: true);
+    if (!mounted || _ending) return;
+    if (!_camera.running) {
+      final status = mallCameraStatus(settings, _camera.status);
+      if (status != null) await _say(status);
+      return;
+    }
     _navigation.seekPosition(restartCamera: true, now: _camera.now);
     _walkingStatus = null;
-    _refresh();
-    await _camera.start(_saved.map.id, _saved.version, walking: true);
+    _refresh(force: true);
   }
 
   void _cameraChanged() {
@@ -143,8 +149,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   Future<void> _poll() async {
     if (!mounted || !_camera.running || _ending) return;
-    _navigation.tick(_camera.now);
-    _refresh();
+    if (_walkingWarning == null) {
+      _navigation.tick(_camera.now);
+      _refresh();
+    }
     if (_polling) return;
     _polling = true;
     try {
@@ -173,6 +181,24 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     } finally {
       _polling = false;
     }
+  }
+
+  void _repeatGuidance() {
+    if (_ending) return;
+    if (!_camera.running) {
+      unawaited(
+        _say(
+          mallCameraStatus(settings, _camera.status) ?? _message(_displayCue),
+        ),
+      );
+      return;
+    }
+    if (_walkingWarning == null) _navigation.tick(_camera.now);
+    if (_navigation.cue != _displayCue) {
+      _refresh();
+      return;
+    }
+    unawaited(_say(_message(_displayCue)));
   }
 
   Future<void> _say(String text) async {
@@ -227,6 +253,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       return _walkingWarning!;
     }
     final point = cue.landmark;
+    String startLabel() => mallStartLabel(settings, _saved.map, widget.startId);
     final turn = cue.direction == null
         ? ''
         : mallDirection(settings, cue.direction!);
@@ -237,11 +264,22 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       ),
       MallCueKind.seeking =>
         point == null
-            ? t('正辨認已揀起點同面向。', 'Checking the selected start and heading.')
+            ? t(
+                '正核對起點：${startLabel()}。請企定，保持鏡頭向前。',
+                'Checking the recorded start: ${startLabel()}. Stand still with the camera facing forward.',
+              )
             : t(
                 '方向提示已暫停，正重新辨認位置同面向。最近確認位置係 $point。',
                 'Directions paused. Checking your position and facing. Last confirmed at $point.',
               ),
+      MallCueKind.alignmentHelp => t(
+        '未認到起點。錄製資料係${startLabel()}。請停低，核對樓層同面向，確保鏡頭冇遮擋。可以按重新辨認位置，或者返回再揀起點。',
+        'Start not confirmed. Recorded start: ${startLabel()}. Stop, check the floor and facing, and uncover the camera. Recheck position or go back to choose another start.',
+      ),
+      MallCueKind.recovered => t(
+        '已重新確認 $point 同面向。恢復去 ${shop.name} 嘅導航。',
+        'Position and facing confirmed again at $point. Guidance to ${shop.name} resumed.',
+      ),
       MallCueKind.located => t(
         '已確認 $point。開始去 ${shop.name}。',
         'Confirmed $point. Guidance to ${shop.name} has started.',
@@ -270,8 +308,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                 'Confirmed $point. The rest of the route to ${shop.name} is unrecorded. Directions paused.',
               ),
       MallCueKind.lost => t(
-        '暫時未確認你喺邊。上一個確認位置係 $point。方向提示已暫停。',
-        'Position unavailable. Last confirmed at $point. Directions paused.',
+        '暫時未確認你喺邊。上一個確認位置係 $point。方向提示已暫停。請停低，核對面向，按重新辨認位置。未能確認就請同行者協助。',
+        'Position unavailable. Last confirmed at $point. Directions paused. Stop, check your facing and recheck position. Ask your companion for help if unsure.',
       ),
       MallCueKind.passageClosed => t(
         '有路段封閉。方向提示已暫停，請停低重新辨認位置。',
@@ -380,6 +418,11 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   _message(_displayCue),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _ending ? null : _repeatGuidance,
+                icon: const Icon(Icons.replay),
+                label: Text(t('重聽下一步', 'Repeat next instruction')),
               ),
               if (_camera.running) ...[
                 MallPreview(

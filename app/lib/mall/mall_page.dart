@@ -323,15 +323,8 @@ class _MallSearchPageState extends State<_MallSearchPage> {
     });
   }
 
-  String _startLabel(String approachId) {
-    final node = _map.anchorNode(approachId)!;
-    final start = _map.starts[approachId];
-    final from = _map.nodes[_map.segments[approachId]?.fromId]?.name;
-    final facing =
-        start?.facing ??
-        t('由 $from 行近嘅面向', 'Facing as you approach from $from');
-    return '${_map.floors[node.floorId]!.label} · ${node.name} · $facing';
-  }
+  String _startLabel(String approachId) =>
+      mallStartLabel(widget.settings, _map, approachId);
 
   String _shopLabel(MallShop shop) => [
     shop.name,

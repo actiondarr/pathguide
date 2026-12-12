@@ -3,6 +3,8 @@ import 'mall_map.dart';
 
 enum MallCueKind {
   seeking,
+  alignmentHelp,
+  recovered,
   cameraPaused,
   located,
   checking,
@@ -78,6 +80,7 @@ class MallNavigation {
     _set(_plan == null ? MallCueKind.unmapped : MallCueKind.seeking);
   }
 
+  static const alignmentDelay = Duration(seconds: 12);
   static const maximumFrameAge = Duration(seconds: 2);
   static const positionValidity = Duration(seconds: 5);
   static const _approachValidity = Duration(seconds: 8);
@@ -95,6 +98,7 @@ class MallNavigation {
   bool get hasSigns => _signs.isNotEmpty;
   String? _incomingId;
   int _lastSequence = 0;
+  Duration? _seekingSince;
   Duration? _lastFrameAt, _lastSeenAt, _anchorCandidateAt;
   Duration? _evidenceAfter, _signSeenAt;
   String? _lastMatchedView;
@@ -131,6 +135,10 @@ class MallNavigation {
 
   void tick(Duration now) {
     if (_ended) return;
+    if (cue.kind == MallCueKind.seeking && _incomingId == null) {
+      final started = _seekingSince ??= now;
+      if (now - started >= alignmentDelay) _set(MallCueKind.alignmentHelp);
+    }
     if (_signSeenAt case final seen? when now - seen > positionValidity) {
       _visibleSign = null;
     }
@@ -330,6 +338,7 @@ class MallNavigation {
   }) {
     _clearApproach();
     _signCandidate = null;
+    final recovered = _requiresAnchor && _incomingId != null;
     _incomingId = anchor;
     _anchorSteps = frame.walkingSteps;
     _lastSeenAt = frame.capturedAt;
@@ -341,7 +350,7 @@ class MallNavigation {
       _doorSteps = frame.walkingSteps;
       _set(MallCueKind.arrived, landmark: lastConfirmed?.name, side: side);
     } else {
-      _atAnchor(first: first, rerouted: rerouted);
+      _atAnchor(first: first, rerouted: rerouted, recovered: recovered);
     }
   }
 
@@ -349,7 +358,11 @@ class MallNavigation {
       direction != MallDirection.straight ||
       _map.outgoing(anchor, includeBlocked: true).length > 1;
 
-  void _atAnchor({bool first = false, bool rerouted = false}) {
+  void _atAnchor({
+    bool first = false,
+    bool rerouted = false,
+    bool recovered = false,
+  }) {
     final next = _plan?.firstOrNull;
     final direction = next == null ? null : _map.turn(_incomingId!, next.id);
     final turn =
@@ -369,6 +382,8 @@ class MallNavigation {
       _set(MallCueKind.rerouted, landmark: node, direction: direction);
     } else if (turn != null) {
       _set(MallCueKind.turn, landmark: node, direction: turn);
+    } else if (recovered) {
+      _set(MallCueKind.recovered, landmark: node);
     } else {
       _set(first ? MallCueKind.located : MallCueKind.checking, landmark: node);
     }
@@ -500,6 +515,7 @@ class MallNavigation {
   void seekPosition({bool restartCamera = false, Duration? now}) {
     _requireNewAnchor();
     _evidenceAfter = now ?? _lastFrameAt;
+    _seekingSince = now;
     if (restartCamera) {
       _lastFrameAt = null;
       _lastSequence = 0;

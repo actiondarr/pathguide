@@ -625,6 +625,7 @@ void main() {
       await tapLabel(tester, 'Enter guidance');
       await waitFor(tester, find.text('暫停導航相機'));
       expect(native.current?['trackWalking'], isTrue);
+      expect(announcements.last, contains('地下 · 萬寧 · 向 KFC'));
 
       Future<void> frame(int reference, int steps) async {
         final expected = compared + 1;
@@ -655,9 +656,15 @@ void main() {
       expect(announcements, isNot(contains('到 KFC 分叉，喺呢度右轉。')));
       await frame(3, 6);
       expect(announcements, contains('到 KFC 分叉，喺呢度右轉。'));
+      final beforeRepeat = announcements.length;
+      await tapLabel(tester, '重聽下一步');
+      expect(announcements.length, beforeRepeat + 1);
+      expect(announcements.last, '到 KFC 分叉，喺呢度右轉。');
       native.sendEvent('paused');
       await waitFor(tester, find.text('開相機辨認位置'));
       expect(announcements.last, contains('方向提示已暫停'));
+      await tapLabel(tester, '重聽下一步');
+      expect(announcements.last, contains('相機已暫停'));
       await tapLabel(tester, '開相機辨認位置');
       await waitFor(tester, find.text('暫停導航相機'));
       await frame(3, 6);

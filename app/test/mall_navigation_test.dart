@@ -63,6 +63,43 @@ class Replay {
 
 void main() {
   test(
+    'unconfirmed start offers help once per search and still needs two matches',
+    () {
+      final fork = MallFork();
+      final r = Replay(fork);
+      r.navigation.seekPosition(now: r.now);
+      for (var i = 0; i < 30; i++) {
+        r.see(null, 0);
+        expect(
+          r.navigation.cue.kind,
+          i < 11 ? MallCueKind.seeking : MallCueKind.alignmentHelp,
+        );
+      }
+      expect(r.navigation.lastConfirmed, isNull);
+      r.navigation.seekPosition(now: r.now);
+      r.see(fork.start.viewId, 0);
+      expect(r.navigation.cue.kind, MallCueKind.seeking);
+      r.see(fork.start.viewId, 0);
+      expect(r.navigation.cue.kind, MallCueKind.located);
+    },
+  );
+
+  test('recovering a straight start announces confirmation without inventing a turn', () {
+    final f = MallFork();
+    final r = Replay(f);
+    r.see(f.start.viewId, 0);
+    r.see(f.start.viewId, 0);
+    r.now += const Duration(seconds: 7);
+    r.navigation.tick(r.now);
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    r.see(f.start.viewId, 0);
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    r.see(f.start.viewId, 0);
+    expect(r.navigation.cue.kind, MallCueKind.recovered);
+    expect(r.navigation.cue.landmark, '萬寧');
+    expect(r.navigation.cue.direction, isNull);
+  });
+  test(
     'looking into a branch preserves position, but walking in can reroute',
     () {
       final fork = MallFork(alternateRoute: true);
