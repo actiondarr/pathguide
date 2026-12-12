@@ -109,7 +109,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         : null;
   }
 
-  int _lastSceneNotice = 0, _scenePreparationRetries = 0;
+  int _scenePreparationRetries = 0;
+  bool _fallbackAnnounced = false;
   Timer? _scenePreparationRetry;
   void _retryScenePreparation(int generation, PlatformVision source) {
     if (_scenePreparationRetries >= 2) return;
@@ -127,35 +128,46 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     );
   }
 
+  String get _fallbackMessage {
+    if (!_speakEnabled || !widget.settings.objectSpeech) {
+      return '場景描述暫時未能更新。物件播報已關閉。';
+    }
+    return _scene.restricted ? '場景分析受限，已恢復物件播報。' : '場景描述暫時未能更新，已恢復物件播報。';
+  }
+
   void _sceneChanged() {
-    final sequence = _scene.noticeSequence;
-    if (sequence != _lastSceneNotice) {
-      _lastSceneNotice = sequence;
-      final message = _scene.notice;
-      if (message == null) {
+    // One announcement per interruption, even if the reason changes during
+    // retries. Let a valid last sentence finish before announcing a limit.
+    if (!_scene.objectFallback) {
+      if (_fallbackAnnounced) {
+        _fallbackAnnounced = false;
         unawaited(_voice.stopOwned(SpeechChannel.sceneStatus));
       }
-      if (message != null &&
-          mounted &&
-          _active &&
-          _requestedRunning &&
-          !_controlsOpen &&
-          _canSpeak &&
-          _speakEnabled) {
-        unawaited(
-          _voice
-              .speakStatus(
-                message,
-                isCurrent: () =>
-                    mounted &&
-                    _active &&
-                    _requestedRunning &&
-                    !_controlsOpen &&
-                    _scene.noticeSequence == sequence,
-              )
-              .catchError((Object _) {}),
-        );
-      }
+    } else if (!_fallbackAnnounced &&
+        !_scene.speaking &&
+        _canSpeak &&
+        _speakEnabled &&
+        mounted &&
+        _active &&
+        _requestedRunning &&
+        !_controlsOpen) {
+      _fallbackAnnounced = true;
+      final message = _fallbackMessage;
+      unawaited(
+        _voice
+            .speakStatus(
+              message,
+              isCurrent: () =>
+                  mounted &&
+                  _active &&
+                  _requestedRunning &&
+                  !_controlsOpen &&
+                  _speakEnabled &&
+                  _scene.objectFallback &&
+                  _fallbackMessage == message,
+            )
+            .catchError((Object _) {}),
+      );
     }
     if (mounted) setState(() {});
   }
@@ -234,20 +246,20 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('開啟場景模式？'),
+        title: const AppText('開啟場景模式？'),
         content: SingleChildScrollView(
-          child: Text(
-            '開啟後會先描述相機可見環境，再於重要變化或轉向後，手機稍為穩定時取相傳到 Qwen 分析，可能產生費用。首次描述兩至三句，之後以一句補充新重點；普通物件報名暫停，導航仍優先。累計仍受伺服器許可、到期時間及估算費用限制，開關不會重設用量。只描述可見畫面，不判斷距離或通行。可隨時關閉；暫時失敗會等候；用量未知或額度不足會顯示受限。',
+          child: AppText(
+            '開啟後會在畫面穩定時取相傳到 Qwen 分析，可能產生費用。先概述環境，再於重要變化或轉向後補充。場景模式會暫停普通物件播報。分析受限、失敗或等候達五秒時，會按設定恢復物件播報。收到有效描述後會再以場景為主。導航提示優先。只描述可見畫面，不判斷距離或通行。可隨時關閉。伺服器許可、到期時間及費用限制仍然適用，開關不會重設用量。',
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('同意並開始'),
+            child: const AppText('同意並開始'),
           ),
         ],
       ),
@@ -905,9 +917,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     }
     _announcer.enabled =
         _speakEnabled &&
-        !_scene.automatic &&
-        !_scene.busy &&
-        !_scene.speaking &&
+        _scene.allowsObjectSpeech &&
+        _voice.owner != SpeechChannel.sceneStatus &&
         _canSpeak &&
         _speechStop == null &&
         !_controlsOpen &&
@@ -1123,15 +1134,18 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                         SwitchListTile(
                           key: const ValueKey('live-scene-auto'),
                           dense: true,
-                          title: const Text('場景模式'),
+                          title: const AppText('場景模式'),
+                          subtitle: _scene.objectFallback
+                              ? AppText(_fallbackMessage)
+                              : null,
                           value: _scene.automatic,
                           onChanged:
-                              _scene.available &&
+                              !_controlsOpen &&
                                   (_scene.automatic ||
-                                      !_scene.restricted &&
+                                      _scene.available &&
+                                          !_scene.restricted &&
                                           _scene.attempts <
-                                              _scene.maxSessionAttempts) &&
-                                  !_controlsOpen
+                                              _scene.maxSessionAttempts)
                               ? (value) {
                                   if (value) {
                                     unawaited(_startScene());

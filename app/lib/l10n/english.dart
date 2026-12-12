@@ -1,5 +1,12 @@
 // Product copy. Keep user and provider content unchanged.
 const english = <String, String>{
+  "場景模式": "Scene mode",
+  "開啟場景模式？": "Turn on scene mode?",
+  "同意並開始": "Agree and start",
+  "場景分析受限，已恢復物件播報。": "Scene analysis is restricted. Object announcements have resumed.",
+  "場景描述暫時未能更新，已恢復物件播報。": "Scene updates are delayed. Object announcements have resumed.",
+  "場景描述暫時未能更新。物件播報已關閉。": "Scene updates are delayed. Object announcements are off.",
+  "開啟後會在畫面穩定時取相傳到 Qwen 分析，可能產生費用。先概述環境，再於重要變化或轉向後補充。場景模式會暫停普通物件播報。分析受限、失敗或等候達五秒時，會按設定恢復物件播報。收到有效描述後會再以場景為主。導航提示優先。只描述可見畫面，不判斷距離或通行。可隨時關閉。伺服器許可、到期時間及費用限制仍然適用，開關不會重設用量。": "When the view is stable, photos are sent to Qwen for analysis. Charges may apply. You will hear an overview and updates after major changes or turns. Scene mode pauses routine object announcements. If analysis is restricted, fails or takes five seconds, object announcements resume according to your settings until a valid description arrives. Navigation has priority. Descriptions cover visible details only and cannot establish distance or a clear path. You can turn this off at any time. Access, expiry and cost limits still apply. Toggling the switch does not reset usage.",
   "返回": "Back",
   "開始": "Start",
   "語音": "Speech",

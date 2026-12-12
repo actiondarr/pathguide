@@ -301,6 +301,77 @@ void main() {
   );
 
   testWidgets(
+    'scene fallback announces once via VoiceOver and respects object mute',
+    (tester) async {
+      final settings = AppSettings.memory();
+      await settings.setObjectSpeech(false);
+      final messages = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockDecodedMessageHandler(SystemChannels.accessibility, (
+        event,
+      ) async {
+        if (event is Map && event['type'] == 'announce') {
+          messages.add((event['data'] as Map)['message'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockDecodedMessageHandler(
+          SystemChannels.accessibility,
+          null,
+        ),
+      );
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            supportsAnnounce: true,
+          );
+      await start(
+        tester,
+        initialSection: AppSection.explore,
+        settings: settings,
+      );
+      await tester.tap(find.byKey(const ValueKey('live-scene-auto')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('同意並開始'));
+      await tester.pumpAndSettle();
+      messages.clear();
+      speechCalls.clear();
+      Future<void> send(String stream, Map data) async {
+        await messenger.handlePlatformMessage(
+          'hk.pathguide/vision/$stream',
+          const StandardMethodCodec().encodeSuccessEnvelope(data),
+          (_) {},
+        );
+        await tester.pump();
+        await flushAsync(tester);
+      }
+
+      const bin = {
+        'detections': [
+          {'id': 7, 'score': .95, 'cx': .5, 'cy': .5, 'w': .2, 'h': .2},
+        ],
+        'frameWidth': 1280,
+        'frameHeight': 720,
+      };
+      for (var i = 0; i < 2; i++) {
+        await send('scene', {'epoch': 1, 'issue': 'motion-unavailable'});
+        await send('frame', bin);
+      }
+      expect(messages, ['場景描述暫時未能更新。物件播報已關閉。']);
+      expect(find.text(messages.single), findsOneWidget);
+      await settings.setObjectSpeech(true);
+      await tester.pump();
+      await send('frame', bin);
+      expect(messages.last, '畫面中央，垃圾桶');
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      expect(visionCalls.where((c) => c == 'captureSceneFrame'), isEmpty);
+      await close(tester);
+    },
+    skip: !const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED'),
+  );
+
+  testWidgets(
     'scene mode suppresses routine object names while detector rendering continues',
     (tester) async {
       await start(tester, initialSection: AppSection.explore);
@@ -541,7 +612,7 @@ void main() {
       await start(tester, initialSection: AppSection.explore);
       expect(visionCalls, contains('setSceneObservation'));
       var sequence = 0;
-      Future<void> frame() async {
+      Future<void> frame({bool withObject = false}) async {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 200)),
         );
@@ -550,7 +621,17 @@ void main() {
             .handlePlatformMessage(
               'hk.pathguide/vision/frame',
               const StandardMethodCodec().encodeSuccessEnvelope({
-                'detections': [],
+                'detections': [
+                  if (withObject)
+                    {
+                      'id': 7,
+                      'score': .95,
+                      'cx': .5,
+                      'cy': .5,
+                      'w': .2,
+                      'h': .2,
+                    },
+                ],
                 'inferenceMs': 10.0,
                 'frameWidth': 1280,
                 'frameHeight': 720,
@@ -620,6 +701,21 @@ void main() {
       }
       expect(visionCalls.where((x) => x == 'captureSceneFrame'), hasLength(1));
       expect(visionCalls.where((x) => x == 'startPreview'), hasLength(1));
+      await frame(withObject: true);
+      await flushAsync(tester);
+      expect(
+        speechCalls.where(
+          (c) =>
+              c.method == 'speak' && c.arguments.toString().contains('已恢復物件播報'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        speechCalls.where(
+          (c) => c.method == 'speak' && c.arguments.toString().contains('垃圾桶'),
+        ),
+        hasLength(1),
+      );
       expect(find.text('暫停辨識'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('recognition-start-pause')));
       await tester.pump();
