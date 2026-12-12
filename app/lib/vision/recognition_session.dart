@@ -19,7 +19,13 @@ class RecognitionSession extends ChangeNotifier {
   VisionSource? source;
   VisionFrame? frame;
   String status = '辨識已停止';
-  bool requested = false, ready = false, _disposed = false;
+  bool requested = false,
+      _initialized = false,
+      _expired = false,
+      _disposed = false;
+  bool get ready => _initialized && !_expired;
+  String? get failureNotice =>
+      requested && !ready && status != '正在準備辨識…' ? status : null;
   int _generation = 0;
   StreamSubscription<VisionFrame>? _subscription;
   Future<void> _transition = Future<void>.value();
@@ -32,7 +38,7 @@ class RecognitionSession extends ChangeNotifier {
   void _streamFailed(int generation) {
     if (_disposed || generation != _generation) return;
     _freshness?.cancel();
-    ready = false;
+    _initialized = false;
     _cancelSpeech();
     frame = null;
     status = '辨識暫時不可用，請停止後重試。';
@@ -47,6 +53,7 @@ class RecognitionSession extends ChangeNotifier {
     _freshness?.cancel();
     _freshness = Timer(const Duration(seconds: 3), () {
       if (_disposed || generation != _generation) return;
+      _expired = true;
       frame = null;
       _cancelSpeech();
       status = '結果已過期，正在重新取得。可停止後重試或返回。';
@@ -61,7 +68,8 @@ class RecognitionSession extends ChangeNotifier {
     _cancelSpeech();
     _freshness?.cancel();
     frame = null;
-    ready = false;
+    _initialized = false;
+    _expired = false;
     status = value ? '正在準備辨識…' : '辨識已停止';
     _notify();
     // Stop reaches native immediately even while camera permission is pending.
@@ -81,7 +89,10 @@ class RecognitionSession extends ChangeNotifier {
           source = next;
           _subscription = next.frames.listen(
             (value) {
-              if (_disposed || generation != _generation || !ready) return;
+              if (_disposed || generation != _generation || !_initialized) {
+                return;
+              }
+              _expired = false;
               frame = value;
               status = value.detections.isEmpty
                   ? '暫未辨識到支援的物件。可繼續觀察或停止；不代表前方暢通。'
@@ -97,7 +108,7 @@ class RecognitionSession extends ChangeNotifier {
           try {
             final result = await next.initialize();
             if (_disposed || generation != _generation) return;
-            ready = result.ok;
+            _initialized = result.ok;
             status = result.message;
             announcer.reset();
             announcer.enabled = ready;
@@ -110,7 +121,7 @@ class RecognitionSession extends ChangeNotifier {
         })
         .catchError((Object _) {
           if (_disposed || generation != _generation) return;
-          ready = false;
+          _initialized = false;
           status = '辨識暫時不可用，請停止後重試。';
           _notify();
         });

@@ -121,11 +121,8 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
 
   void _visionChanged() {
     if (!_vision.ready && _sceneRequested) unawaited(_stopScene());
-    final status = _vision.status;
-    if (_vision.requested &&
-        !_vision.ready &&
-        status != '正在準備辨識…' &&
-        _cameraError != status) {
+    final status = _vision.failureNotice;
+    if (status != null && _cameraError != status) {
       _cameraError = status;
       _pendingCameraNotice = status;
       _announceCameraNotice();

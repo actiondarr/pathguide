@@ -535,6 +535,7 @@ void main() {
       final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
           .readAsBytesSync();
       var sequence = 0, compared = 0, activeReference = 0, textRequests = 0;
+      var walkingStatus = 'denied';
       (int, int)? next;
       final native = RouteNativeFixture()
         ..changeCapture = (result) {
@@ -542,7 +543,9 @@ void main() {
           if (sample == null) return {'status': 'no_frame'};
           next = null;
           activeReference = sample.$1;
-          return photoReply(result, grid, ++sequence, steps: sample.$2);
+          final reply = photoReply(result, grid, ++sequence, steps: sample.$2);
+          (reply['header'] as Map)['walkingStatus'] = walkingStatus;
+          return reply;
         };
       native.attach();
       addTearDown(native.detach);
@@ -639,6 +642,14 @@ void main() {
 
       await frame(1, 0);
       await frame(1, 0);
+      expect(announcements.where((s) => s.contains('步行訊號未能使用')), hasLength(1));
+      expect(announcements.any((s) => s.contains('開始去')), isFalse);
+      walkingStatus = 'available';
+      await frame(1, 0);
+      await frame(1, 0);
+      expect(announcements.any((s) => s.contains('開始去')), isFalse);
+      await frame(1, 0);
+      expect(announcements.last, contains('開始去'));
       await frame(2, 3);
       expect(announcements, contains('就到 KFC 分叉，準備右轉。'));
       expect(announcements, isNot(contains('到 KFC 分叉，喺呢度右轉。')));

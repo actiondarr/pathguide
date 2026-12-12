@@ -109,6 +109,18 @@ class RouteProgress {
   }
 
   String get instruction => _text(stepIndex);
+  String? get turnPrompt {
+    final next = stepIndex + 1;
+    if (next >= starts.length) return null;
+    final confirmed = nextDistance <= rules.nearNotice
+        ? _nearEvidence >= 2
+        : nextDistance <= rules.advanceNotice &&
+              _announced.contains('$next:advance');
+    return confirmed ? _turnText(next) : null;
+  }
+
+  String _turnText(int next) => '約 ${nextDistance.round()} 米後，${_text(next)}';
+
   void resetEvidence() {
     _nextEvidence = _nearEvidence = _arrivalEvidence = _offEvidence = 0;
     _offSince = null;
@@ -190,9 +202,7 @@ class RouteProgress {
       if (nextDistance <= rules.nearNotice &&
           fix.accuracy <= rules.nearAccuracy) {
         if (++_nearEvidence >= 2 && _announced.add('$next:near')) {
-          return ProgressUpdate(
-            message: '約 ${nextDistance.round()} 米後，${_text(next)}',
-          );
+          return ProgressUpdate(message: _turnText(next));
         }
       } else {
         _nearEvidence = 0;
@@ -201,9 +211,7 @@ class RouteProgress {
           nextDistance <= rules.advanceNotice &&
           starts[next] - starts[stepIndex] > rules.advanceNotice &&
           _announced.add('$next:advance')) {
-        return ProgressUpdate(
-          message: '約 ${nextDistance.round()} 米後，${_text(next)}',
-        );
+        return ProgressUpdate(message: _turnText(next));
       }
     }
     return const ProgressUpdate();

@@ -61,9 +61,11 @@ void main() {
       expect(announcer.enabled, isFalse);
       expect(speaker.stops, greaterThan(stops));
       expect(session.status, contains('結果已過期'));
+      expect(session.ready, isFalse);
       camera.events.add(frame);
       await tester.pump();
       expect(session.frame, isNotNull);
+      expect(session.ready, isTrue);
       expect(announcer.enabled, isTrue);
       session.dispose();
       await tester.pump();

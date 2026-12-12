@@ -958,6 +958,24 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         _fps = 0;
         _readback = '結果已過期，正在重新取得。可暫停後重試或返回首頁。';
       });
+      if (_canSpeak && _speakEnabled && !_controlsOpen && !_reading) {
+        unawaited(
+          _voice
+              .speakStatus(
+                _readback,
+                isCurrent: () =>
+                    _isCurrent(generation) &&
+                    _lastResultAt == null &&
+                    !_controlsOpen &&
+                    _speakEnabled,
+              )
+              .catchError((Object _) {
+                if (_isCurrent(generation)) {
+                  setState(() => _ttsError = '未能播放狀態提示，請檢查語音設定。');
+                }
+              }),
+        );
+      }
     });
   }
 

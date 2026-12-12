@@ -73,6 +73,22 @@ void main() {
     announcer = Announcer(speaker: speaker, clock: clock.call);
   });
 
+  test('same class on opposite sides and then in the center', () async {
+    Detection bin(double x) =>
+        Detection(id: 7, score: .98, cx: x, cy: .5, w: .12, h: .3);
+    announcer.onFrame([bin(.15), bin(.85), bin(.14)]);
+    await announcer.lastSpeech;
+    expect(
+      speaker.spoken.single.split('、'),
+      unorderedEquals(['畫面左邊，垃圾桶', '畫面右邊，垃圾桶']),
+    );
+    clock.advance(const Duration(seconds: 2));
+    announcer.onFrame([bin(.5)]);
+    await announcer.lastSpeech;
+    expect(speaker.spoken.last, '畫面中央，垃圾桶');
+    expect(announcer.onFrame([bin(.32)]), isNull);
+  });
+
   /// 送一帧并**等待播报真正发生**。
   ///
   /// 必须等：`onFrame` 内部是 fire-and-forget 的（它由相机帧回调驱动，
@@ -93,7 +109,7 @@ void main() {
     final a = await announce(<Detection>[_det(_binP0Id)]);
     expect(a, isNotNull);
     expect(speaker.spoken, hasLength(1));
-    expect(speaker.spoken.single, kLabels[_binP0Id].nameZh);
+    expect(speaker.spoken.single, '畫面中央，${kLabels[_binP0Id].nameZh}');
   });
 
   test('同一類在冷卻期内不重複播報', () async {
@@ -233,8 +249,8 @@ void main() {
     await announce([_det(6), _det(7), _det(8), _det(9)]);
     expect(speaker.spoken.single.split('、'), hasLength(3));
     await announce([_det(11)]);
-    expect(speaker.spoken.last, kLabels[11].nameZh);
-    expect(speaker.spoken.last, isNot(contains(kLabels[9].nameZh)));
+    expect(speaker.spoken.last, '畫面中央，${kLabels[11].nameZh}');
+    expect(speaker.spoken.last, isNot(contains('畫面中央，${kLabels[9].nameZh}')));
   });
 
   test('同類五秒內不重播，五秒後可以重播', () async {
@@ -253,10 +269,10 @@ void main() {
     expect(busy.onFrame([_det(8)]), isNull);
     delayed.pendingStop.complete();
     await speech;
-    expect(delayed.spoken, [kLabels[7].nameZh]);
+    expect(delayed.spoken, ['畫面中央，${kLabels[7].nameZh}']);
     busy.onFrame([_det(9)]);
     await busy.lastSpeech;
-    expect(delayed.spoken.last, kLabels[9].nameZh);
+    expect(delayed.spoken.last, '畫面中央，${kLabels[9].nameZh}');
   });
 
   test('播報文本就是類別中文名，不加修饰語', () {

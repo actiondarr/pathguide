@@ -63,7 +63,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(speaker.words, contains('垃圾桶'));
+    expect(speaker.words, contains('畫面中央，垃圾桶'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(speaker.words.last, contains('結果已過期'));
     await tester.tap(find.text('重播下一步'));
     await tester.pumpAndSettle();
     expect(speaker.words.last, contains('距離下一步'));

@@ -1135,6 +1135,14 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(painter(tester).mapped, isEmpty);
       expect(find.textContaining('結果已過期'), findsOneWidget);
+      await flushAsync(tester);
+      expect(
+        speechCalls.where(
+          (c) =>
+              c.method == 'speak' && c.arguments.toString().contains('結果已過期'),
+        ),
+        hasLength(1),
+      );
       speechCalls.clear();
       await openControls(tester);
       await tester.tap(find.text('重播目前結果'));

@@ -98,12 +98,32 @@ class _NavigationPageState extends State<NavigationPage>
     unawaited(_nav.initialize());
   }
 
+  String? _cameraNotice;
   void _visionChanged() {
     if (!mounted) return;
     if (!_recognition.ready || _recognition.frame == null) {
       unawaited(_voiceOutput.stop(SpeechChannel.environment));
     }
+    _cameraNotice = _recognition.failureNotice;
+    _announceCameraNotice();
     setState(() {});
+  }
+
+  void _announceCameraNotice() {
+    final notice = _cameraNotice;
+    if (notice == null ||
+        _blocked ||
+        _voiceOutput.owner == SpeechChannel.navigation) {
+      return;
+    }
+    _cameraNotice = null;
+    unawaited(
+      _voiceOutput.speakStatus(
+        notice,
+        isCurrent: () =>
+            mounted && !_blocked && _recognition.failureNotice == notice,
+      ),
+    );
   }
 
   bool get _blocked =>
@@ -175,6 +195,7 @@ class _NavigationPageState extends State<NavigationPage>
       return;
     }
     await _voiceOutput.channel(SpeechChannel.navigation).speak(text);
+    if (mounted) _announceCameraNotice();
   }
 
   Future<void> _outputSpeak(String text) async {
@@ -534,7 +555,9 @@ class _NavigationPageState extends State<NavigationPage>
     final poor = nav.state == NavigationState.locationPoor;
     final nearby = nav.state == NavigationState.nearby;
     final guiding = nav.state == NavigationState.navigating;
-    final instruction = guiding ? nav.progress!.instruction : nav.message;
+    final instruction = guiding
+        ? nav.progress!.turnPrompt ?? nav.progress!.instruction
+        : nav.message;
     return Material(
       key: const ValueKey('navigation-controls'),
       elevation: 8,

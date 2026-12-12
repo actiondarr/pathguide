@@ -260,20 +260,25 @@ class NavigationController extends ChangeNotifier {
         if (!_valid(generation) || session?.id != generation) {
           return;
         }
-        fix = value;
-        if (state == NavigationState.nearby) {
-          _changed();
-        } else {
-          _update(value);
+        if (fix != null && !fix!.usable(clock(), rules)) {
+          progress?.resetEvidence();
         }
+        fix = value;
+        _update(value);
       },
       onError: (Object e) {
         if (_valid(generation)) {
+          fix = null;
           state = NavigationState.locationPoor;
           _error(e);
           progress?.resetEvidence();
           _changed();
         }
+      },
+      onDone: () {
+        if (!_valid(generation)) return;
+        fix = null;
+        _poor();
       },
     );
     await location.start();
@@ -289,11 +294,7 @@ class NavigationController extends ChangeNotifier {
     _staleTimer?.cancel();
     _staleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_valid(generation) && fix != null && !fix!.usable(clock(), rules)) {
-        if (state == NavigationState.nearby) {
-          _changed();
-        } else {
-          _poor();
-        }
+        _poor();
       }
     });
   }
@@ -327,10 +328,15 @@ class NavigationController extends ChangeNotifier {
       _poor(resetEvidence: false);
       return;
     }
+    final wasNearby = state == NavigationState.nearby;
     final recovering = state == NavigationState.locationPoor;
     state = update.nearby ? NavigationState.nearby : NavigationState.navigating;
     message = update.nearby ? '已接近目的地，請確認入口。' : '導航中。';
-    if (update.message != null) {
+    if (wasNearby && !update.nearby) {
+      _poor();
+      return;
+    }
+    if (!wasNearby && update.message != null) {
       _say(update.message!);
     } else if (recovering) {
       _say('已恢復路線指示。${nextInstruction()}');
@@ -356,13 +362,15 @@ class NavigationController extends ChangeNotifier {
   }
 
   String nextInstruction() {
-    if (state == NavigationState.nearby) return '已接近目的地，請確認入口。確認入口後可結束導航。';
-    if (state != NavigationState.navigating ||
+    if ((state != NavigationState.navigating &&
+            state != NavigationState.nearby) ||
         fix == null ||
         !fix!.usable(clock(), rules)) {
       return '暫時沒有有效的下一步指示，請繼續定位或重試。';
     }
+    if (state == NavigationState.nearby) return '已接近目的地，請確認入口。確認入口後可結束導航。';
     final p = progress!;
+    if (p.turnPrompt case final turn?) return turn;
     return '${p.instruction} 距離下一步約 ${p.nextDistance.round()} 米，路線剩餘約 ${p.remaining.round()} 米。';
   }
 
@@ -383,10 +391,11 @@ class NavigationController extends ChangeNotifier {
     if (!_valid(generation) ||
         state == NavigationState.paused ||
         state == NavigationState.failed ||
+        fix == null ||
         !current.usable(clock(), rules)) {
       return '定位已變更或導航已暫停，請重新查詢目前位置。';
     }
-    return '${address == null || address.trim().isEmpty ? '已取得目前位置' : address}。定位誤差約 ${current.accuracy.round()} 米。${progress == null ? '' : '路線剩餘約 ${progress!.remaining.round()} 米。'}';
+    return '${address == null || address.trim().isEmpty ? '已取得目前位置' : address}。定位誤差約 ${current.accuracy.round()} 米。${progress == null || state == NavigationState.locationPoor ? '' : '路線剩餘約 ${progress!.remaining.round()} 米。'}';
   }
 
   Future<void> pause({bool background = false}) async {

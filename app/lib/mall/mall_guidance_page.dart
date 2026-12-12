@@ -125,6 +125,22 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     }
   }
 
+  String? get _walkingWarning => switch (_walkingStatus) {
+    'denied' => t(
+      '步行訊號未能使用，導航已暫停。請喺設定允許動作與健身，再重新辨認位置，或返回。',
+      'Guidance paused. Allow Motion & Fitness in Settings, then recheck your position, or go back.',
+    ),
+    'unavailable' => t(
+      '步行訊號未能使用，導航已暫停。可暫停再開相機重試，或返回。',
+      'Walking data unavailable. Guidance paused. Restart the camera to retry, or go back.',
+    ),
+    'pending' => t(
+      '等候動作與健身授權，暫時未能導航。',
+      'Waiting for Motion & Fitness permission. Guidance paused.',
+    ),
+    _ => null,
+  };
+
   Future<void> _poll() async {
     if (!mounted || !_camera.running || _ending) return;
     _navigation.tick(_camera.now);
@@ -138,9 +154,20 @@ class _MallGuidancePageState extends State<MallGuidancePage>
         hasSigns: _navigation.hasSigns,
       );
       if (!mounted || _ending || !_camera.running || result == null) return;
-      if (_walkingStatus != result.walkingStatus) {
-        setState(() => _walkingStatus = result.walkingStatus);
+      final previousWarning = _walkingWarning;
+      final status = switch (result.walkingStatus) {
+        'available' || 'pending' || 'denied' => result.walkingStatus,
+        _ => 'unavailable',
+      };
+      if (_walkingStatus != status) {
+        setState(() => _walkingStatus = status);
       }
+      if (_walkingWarning != previousWarning) {
+        _navigation.seekPosition(now: _camera.now);
+        _refresh(force: true);
+        return;
+      }
+      if (_walkingWarning != null) return;
       _navigation.observe(result.observation, now: _camera.now);
       _refresh();
     } finally {
@@ -169,9 +196,9 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     }
   }
 
-  void _refresh() {
+  void _refresh({bool force = false}) {
     final next = _navigation.cue;
-    if (!mounted || next == _displayCue) return;
+    if (!mounted || (!force && next == _displayCue)) return;
     final oldDirection = _displayCue.direction;
     setState(() => _displayCue = next);
     _speechEpoch++;
@@ -196,6 +223,9 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   }
 
   String _message(MallCue cue) {
+    if (cue.kind == MallCueKind.seeking && _walkingWarning != null) {
+      return _walkingWarning!;
+    }
     final point = cue.landmark;
     final turn = cue.direction == null
         ? ''
@@ -351,13 +381,6 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
-              if (_walkingStatus == 'denied' || _walkingStatus == 'unavailable')
-                Text(
-                  t(
-                    '步行訊號未能使用，未能更新沿途位置。可喺系統設定允許動作與健身。',
-                    'Walking data is unavailable. Your position along the route cannot update. You can allow Motion & Fitness in Settings.',
-                  ),
-                ),
               if (_camera.running) ...[
                 MallPreview(
                   key: const ValueKey('mall-guidance-preview'),
@@ -375,7 +398,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   OutlinedButton(
                     onPressed: () {
                       _navigation.seekPosition(now: _camera.now);
-                      _refresh();
+                      _refresh(force: true);
                     },
                     child: Text(t('重新辨認位置', 'Recheck position')),
                   ),

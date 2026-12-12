@@ -586,7 +586,7 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
-          expect(speech.spoken, contains('垃圾桶'));
+          expect(speech.spoken, contains('畫面中央，垃圾桶'));
         } else {
           expect(speech.spoken.last, contains('允許相機'));
           expect(

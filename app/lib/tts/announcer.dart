@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../vision/detection.dart';
 import '../vision/labels.dart';
+import '../vision/frame_region.dart';
 
 /// Default speech confidence threshold, independently adjustable from drawing.
 /// 0.70 is a legacy default from the old bin model. It has not been calibrated
@@ -81,7 +82,7 @@ class Announcer {
 
   final DateTime Function() _clock;
 
-  final Map<int, DateTime> _lastByClass = <int, DateTime>{};
+  final _lastByRegion = <(int, FrameRegion), DateTime>{};
   DateTime? _lastAny;
 
   /// 已播报历史（保留最近 50 条），供 UI 展示。
@@ -137,11 +138,12 @@ class Announcer {
 
     final now = _clock();
     final selected = <({Detection detection, Label label})>[];
-    final seen = <int>{};
+    final seen = <(int, FrameRegion)>{};
     for (final c in candidates) {
       final label = c.label!;
-      if (!seen.add(label.id)) continue;
-      final reason = _rejectReason(label, c.detection.score, now, force);
+      final key = (label.id, FrameRegion.of(c.detection));
+      if (!seen.add(key)) continue;
+      final reason = _rejectReason(key, c.detection.score, now, force);
       if (reason != null) {
         _record(label, c.detection.score, '-', now, '跳過：$reason');
         continue;
@@ -150,9 +152,14 @@ class Announcer {
       if (selected.length >= maxLabelsPerAnnouncement) break;
     }
     if (selected.isEmpty) return null;
-    final text = selected.map((c) => announceTextFor(c.label)).join('、');
+    final text = selected
+        .map(
+          (c) => '${FrameRegion.of(c.detection).zh}${announceTextFor(c.label)}',
+        )
+        .join('、');
     for (final c in selected) {
-      _lastByClass[c.label.id] = now;
+      _lastByRegion[(c.label.id, FrameRegion.of(c.detection))] = now;
+      _lastByRegion[(c.label.id, FrameRegion.unknown)] = now;
       _record(c.label, c.detection.score, text, now, force ? '強制播報' : '正常播報');
     }
     _lastAny = now;
@@ -160,7 +167,12 @@ class Announcer {
     return history.last;
   }
 
-  String? _rejectReason(Label label, double score, DateTime now, bool force) {
+  String? _rejectReason(
+    (int, FrameRegion) key,
+    double score,
+    DateTime now,
+    bool force,
+  ) {
     // ★ 分数门槛先判，且**不受 force 影响**。
     //
     // 这一点是刻意的：`force` 的语义是「这次不要被冷却挡住」（演示与测试用），
@@ -172,7 +184,7 @@ class Announcer {
           '${minSpeakScore.toStringAsFixed(2)}';
     }
     if (force) return null;
-    final last = _lastByClass[label.id];
+    final last = _lastByRegion[key];
     if (last != null && now.difference(last) < perClassCooldown) {
       return '同類冷卻未過';
     }
@@ -226,17 +238,12 @@ class Announcer {
   /// 清空冷却状态。切换视频/重新开始时用，否则新场景的第一个目标
   /// 会被上一个场景遗留的冷却压掉。
   void reset() {
-    _lastByClass.clear();
+    _lastByRegion.clear();
     _lastAny = null;
     history.clear();
     _lastSpeech = null;
   }
 }
 
-/// 一个类别的播报话术。
-///
-/// 直接念 `name_zh`（繁体，与香港路牌用字一致）。刻意**不**加修饰语：
-/// 视障用户最需要的是「是什么 + 在哪」，修饰语会拖长播报时间，
-/// 而播报延迟在这里等于危险。方位（左/右/前）应由导航层算完再拼进来，
-/// 检测层不知道用户朝向，自己猜会给出错误方位。
+/// Category only, independent of camera orientation.
 String announceTextFor(Label label) => label.nameZh;
