@@ -461,7 +461,12 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   }
 
   Future<void> _announceWithScreenReader(String text) async {
-    if (!mounted || !_active || !_requestedRunning || _controlsOpen) return;
+    if (!mounted || !_active || _controlsOpen) return;
+    if (!_requestedRunning &&
+        (_statusError == null ||
+            text != appText(_readback, widget.settings.language))) {
+      return;
+    }
     if (_voice.owner == SpeechChannel.scene) _scene.playbackEvent('voiceover');
     if (MediaQuery.supportsAnnounceOf(context)) {
       _feedback.submitted(text, voiceOver: true);
@@ -499,6 +504,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     if (!_active || _requestedRunning) return;
     setState(() {
       _requestedRunning = true;
+      _statusError = null;
       _hasStarted = true;
       _resumeAfterInterruption = false;
       _pendingStatusAnnouncement = resuming ? '辨識已恢復' : '辨識已開始';
@@ -665,19 +671,22 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         _statusError = null;
         _sourceReady = false;
       });
+      void streamFailed(Object error) {
+        if (!_isCurrent(generation)) return;
+        _pauseRecognition();
+        setState(() {
+          _status = '辨識資料流暫時不可用';
+          _statusError = '$error';
+        });
+        _notifyFailure('辨識已中斷，請按「重新嘗試」。');
+      }
+
       _sub = source.frames.listen(
         (frame) {
           if (_isCurrent(generation)) _onFrame(frame);
         },
-        onError: (Object e) {
-          if (_isCurrent(generation)) {
-            _pauseRecognition();
-            setState(() {
-              _status = '辨識資料流暫時不可用';
-              _statusError = '$e';
-            });
-          }
-        },
+        onError: streamFailed,
+        onDone: () => streamFailed('stream_closed'),
       );
       _initializing = true;
       final status = await source.initialize();
@@ -701,9 +710,13 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       });
       if (!status.ok) {
         _requestedRunning = false;
-        _pendingStatusAnnouncement = null;
-        setState(() => _readback = '未能開始辨識');
         _stopSpeech();
+        final error = status.error ?? '';
+        _notifyFailure(
+          error.startsWith('camera_denied:') || error.contains('相機權限已被拒絕')
+              ? '未能開始辨識，請檢查相機權限後重試。'
+              : '未能開始辨識，請按「重新嘗試」。',
+        );
         await _stopVision();
         return;
       }
@@ -743,6 +756,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           _status = '來源初始化失敗';
           _statusError = '$e';
         });
+        _notifyFailure('未能開始辨識，請按「重新嘗試」。');
       }
     }
   }
@@ -765,7 +779,34 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     if (waiting != null && !waiting.isCompleted) waiting.complete();
   }
 
+  void _notifyFailure(String message) {
+    setState(() => _readback = message);
+    _pendingStatusAnnouncement = message;
+    unawaited(_announcePendingStatus());
+  }
+
   Future<void> _announcePendingStatus() async {
+    // A failed source is already stopped. Only its current failure may speak.
+    if (!_requestedRunning && _statusError != null) {
+      final message = _pendingStatusAnnouncement,
+          generation = _sourceGeneration;
+      if (message == null || !_canSpeak || !_active || _controlsOpen) return;
+      _pendingStatusAnnouncement = null;
+      await _voice
+          .speakStatus(
+            message,
+            isCurrent: () =>
+                mounted &&
+                _active &&
+                !_requestedRunning &&
+                !_controlsOpen &&
+                _speakEnabled &&
+                generation == _sourceGeneration &&
+                _readback == message,
+          )
+          .catchError((Object _) {});
+      return;
+    }
     if (_pendingStatusAnnouncement == null ||
         !_sourceReady ||
         !_canSpeak ||
@@ -816,6 +857,10 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       return;
     }
     _active = false;
+    if (!_requestedRunning && _statusError != null) {
+      _pendingStatusAnnouncement = null;
+      _stopSpeech();
+    }
     if (state == AppLifecycleState.inactive && _initializing) {
       _stopSpeech();
       return;
@@ -1059,7 +1104,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Semantics(
                 key: const ValueKey<String>('vision-status-pill'),
-                liveRegion: !_sourceReady,
+                liveRegion: !_sourceReady && _statusError == null,
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: AppText(
@@ -1106,11 +1151,6 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                                 style: const TextStyle(
                                   color: AppColors.warning,
                                 ),
-                              ),
-                            if (_statusError != null)
-                              const AppText(
-                                '未能開始辨識，請檢查相機權限後重試。',
-                                style: TextStyle(color: AppColors.warning),
                               ),
                           ],
                         ),

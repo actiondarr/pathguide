@@ -783,7 +783,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('即時物件辨識'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('略過說明'));
+    await tester.tap(find.text('開相機開始辨識'));
     await tester.pump();
     await flushAsync(tester);
     expect(
@@ -838,6 +838,8 @@ void main() {
     await tester.tap(find.text('即時物件辨識'));
     await tester.pumpAndSettle();
     expect(find.text('開始前'), findsOneWidget);
+    expect(find.text('略過說明'), findsNothing);
+    expect(find.text('開相機開始辨識'), findsOneWidget);
     expect(visionCalls, isEmpty);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
@@ -1440,6 +1442,12 @@ void main() {
     expect(visionCalls.where((c) => c == 'startPreview'), hasLength(1));
     expect(find.text('重新嘗試'), findsOneWidget);
     expect(find.byType(VisionPreview), findsNothing);
+    expect(
+      speechCalls.where(
+        (c) => c.method == 'speak' && c.arguments.toString().contains('檢查相機權限'),
+      ),
+      hasLength(1),
+    );
     denyCamera = false;
     await tester.tap(find.text('重新嘗試'));
     await flushAsync(tester);
@@ -1447,6 +1455,46 @@ void main() {
     expect(find.text('暫停辨識'), findsOneWidget);
     await close(tester);
   });
+
+  testWidgets(
+    'VoiceOver hears permission denial and stream loss once without duplicate TTS',
+    (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            supportsAnnounce: true,
+          );
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      denyCamera = true;
+      await start(tester, initialSection: AppSection.explore);
+      expect(
+        tester.takeAnnouncements().where((a) => a.message.contains('檢查相機權限')),
+        hasLength(1),
+      );
+      denyCamera = false;
+      await tester.tap(find.text('重新嘗試'));
+      await flushAsync(tester);
+      expect(
+        tester.takeAnnouncements().where((a) => a.message.contains('檢查相機權限')),
+        isEmpty,
+      );
+      ServicesBinding.instance.channelBuffers.push(
+        'hk.pathguide/vision/frame',
+        const StandardMethodCodec().encodeErrorEnvelope(
+          code: 'stream_lost',
+          message: 'internal detail',
+        ),
+        (_) {},
+      );
+      await flushAsync(tester);
+      expect(tester.takeAnnouncements().single.message, '辨識已中斷，請按「重新嘗試」。');
+      expect(find.textContaining('檢查相機權限'), findsNothing);
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      await close(tester);
+    },
+  );
 
   testWidgets('pausing during native startup discards the delayed result', (
     tester,

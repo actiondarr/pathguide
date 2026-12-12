@@ -45,13 +45,14 @@ Future<bool?> showTaskIntroduction(BuildContext context, AppTask task) {
           onPressed: () => Navigator.pop(dialogContext, false),
           child: const AppText('返回'),
         ),
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const AppText('略過說明'),
-        ),
+        if (task != AppTask.recognition)
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const AppText('略過說明'),
+          ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const AppText('開始'),
+          child: AppText(task == AppTask.recognition ? '開相機開始辨識' : '開始'),
         ),
       ],
     ),
