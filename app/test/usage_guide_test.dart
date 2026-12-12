@@ -69,6 +69,8 @@ void main() {
     expect(text, contains(newChineseRange));
     expect(text, contains('設定 → 開發測試'));
     expect(text, contains(newChineseUnknown));
+    expect(text, contains('語音取景拍攝'));
+    expect(text, contains('未必影齊全頁'));
     expect(text, contains('可讀原文同找字詞'));
     expect(text, contains('暫停導航並求助'));
     expect(text, contains('預選室內路線'));
@@ -88,6 +90,8 @@ void main() {
     expect(text, contains(newEnglishRange));
     expect(text, contains('Settings → Developer testing'));
     expect(text, contains(newEnglishUnknown));
+    expect(text, contains('Guided capture'));
+    expect(text, contains('may not include the whole page'));
     expect(text, contains('read the original text or find words'));
     expect(text, contains('Pause guidance and get help'));
     expect(text, contains('Check entrance or finish'));

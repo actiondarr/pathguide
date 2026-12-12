@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../settings/app_settings.dart';
 import 'menu_document.dart';
 
 class MenuFailure implements Exception {
@@ -27,7 +28,7 @@ class MenuSpeechResult {
   }
 }
 
-enum MenuImageSource { camera, library, scanner }
+enum MenuImageSource { camera, library, scanner, guided }
 
 abstract class MenuReader {
   bool get supported;
@@ -46,8 +47,11 @@ abstract class MenuReader {
 }
 
 class NativeMenuReader implements MenuReader {
-  NativeMenuReader({MethodChannel? channel, this.includeGeneral = false})
-    : _channel = channel ?? const MethodChannel('hk.pathguide/menu') {
+  NativeMenuReader({
+    MethodChannel? channel,
+    this.includeGeneral = false,
+    this.settings,
+  }) : _channel = channel ?? const MethodChannel('hk.pathguide/menu') {
     _channel.setMethodCallHandler((call) async {
       final m = call.arguments as Map?;
       if (m?['requestId'] != _requestId) return;
@@ -62,6 +66,7 @@ class NativeMenuReader implements MenuReader {
   }
   final MethodChannel _channel;
   final bool includeGeneral;
+  final AppSettings? settings;
   String _requestId = '';
   static int _sequence = 0;
   void Function()? _onRecognizing;
@@ -90,6 +95,10 @@ class NativeMenuReader implements MenuReader {
     final response = await _invoke<Map>('readMenu', {
       'requestId': _requestId,
       'source': source.name,
+      if (source == MenuImageSource.guided) ...{
+        'english': settings?.language == AppLanguage.english,
+        'speechRate': (settings?.speechSpeed ?? SpeechSpeed.normal).rate,
+      },
       if (includeGeneral) 'includeGeneral': true,
     });
     if (response == null) return null;

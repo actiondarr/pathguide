@@ -34,7 +34,11 @@ class MenuPage extends StatefulWidget {
 
 class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
   late final MenuReadingController _menu = MenuReadingController(
-    widget.reader ?? NativeMenuReader(includeGeneral: widget.generalReading),
+    widget.reader ??
+        NativeMenuReader(
+          includeGeneral: widget.generalReading,
+          settings: widget.settings,
+        ),
   );
   late final Speaker _speaker =
       widget.speaker ??
@@ -155,7 +159,10 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     _query.clear();
     _word = '';
     _lastSection = null;
-    _showMenu = !widget.generalReading || source == MenuImageSource.scanner;
+    _showMenu =
+        !widget.generalReading ||
+        source == MenuImageSource.scanner ||
+        (source == MenuImageSource.guided && _showMenu);
     _visibleLimit = 30;
     FocusManager.instance.primaryFocus?.unfocus();
     await _menu.read(source);
@@ -487,6 +494,17 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 8),
+            if (_menu.reader.supported) ...[
+              OutlinedButton.icon(
+                key: const ValueKey('guided-capture-menu'),
+                onPressed: _menu.busy
+                    ? null
+                    : () => _read(MenuImageSource.guided),
+                icon: const Icon(Icons.record_voice_over_outlined),
+                label: const AppText('語音取景拍攝'),
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton.icon(
               onPressed: _menu.reader.supported && !_menu.busy
                   ? () => _read(MenuImageSource.library)

@@ -92,6 +92,102 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('large text keeps guided capture reachable on a small phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final reader = FakeMenuReader();
+    await open(
+      tester,
+      reader,
+      MenuTestSpeaker(),
+      generalReading: true,
+      scale: 2,
+    );
+    final guided = find.byKey(const ValueKey('guided-capture-menu'));
+    await tester.ensureVisible(guided);
+    await tester.pumpAndSettle();
+    await tester.tap(guided);
+    await tester.pumpAndSettle();
+    expect(reader.lastSource, MenuImageSource.guided);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('guided capture can cancel, fail and fall back to the camera', (
+    tester,
+  ) async {
+    final reader = FakeMenuReader();
+    await open(tester, reader, MenuTestSpeaker(), generalReading: true);
+    final guided = find.byKey(const ValueKey('guided-capture-menu'));
+    expect(tester.getSemantics(guided).label, contains('語音取景拍攝'));
+    await tester.tap(guided);
+    await tester.pumpAndSettle();
+    expect(reader.lastSource, MenuImageSource.guided);
+    expect(find.text('選取照片'), findsOneWidget);
+    reader.readError = const MenuFailure('語音取景暫時未能使用，請改用一般拍攝或選取照片。');
+    await tester.tap(guided);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('menu-status'))).label,
+      contains('改用一般拍攝'),
+    );
+    reader.readError = null;
+    await read(tester);
+    expect(reader.lastSource, MenuImageSource.camera);
+  });
+
+  testWidgets('guided capture keeps menu mode when retaking', (tester) async {
+    final reader = FakeMenuReader()..document = sampleMenu();
+    await open(tester, reader, MenuTestSpeaker(), generalReading: true);
+    final guided = find.byKey(const ValueKey('guided-capture-menu'));
+    await tester.tap(guided);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('菜單查價'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(guided);
+    await tester.tap(guided);
+    await tester.pumpAndSettle();
+    expect(reader.reads, 2);
+    expect(reader.lastSource, MenuImageSource.guided);
+    expect(find.text('返回文字結果'), findsOneWidget);
+    expect(find.byKey(const ValueKey('scan-menu')), findsOneWidget);
+  });
+
+  testWidgets('only guided capture sends voice settings to iOS', (
+    tester,
+  ) async {
+    const channel = MethodChannel('pathguide.test.guided');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final reader = NativeMenuReader(
+      channel: channel,
+      includeGeneral: true,
+      settings: AppSettings.memory(
+        language: AppLanguage.english,
+        speed: SpeechSpeed.fast,
+      ),
+    );
+    addTearDown(reader.dispose);
+    for (final source in MenuImageSource.values) {
+      await reader.read(source, onRecognizing: () {});
+      expect(calls.last.method, 'readMenu');
+      final args = calls.last.arguments as Map;
+      expect(args['source'], source.name);
+      expect(args['includeGeneral'], true);
+      final guided = source == MenuImageSource.guided;
+      expect(args['english'], guided ? true : null);
+      expect(args['speechRate'], guided ? SpeechSpeed.fast.rate : null);
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
   testWidgets(
     'general reading keeps partial regions and switches modes without retaking',
     (tester) async {
@@ -308,8 +404,12 @@ void main() {
       expect(speaker.utterances.length, 1);
       final late = Completer<String?>();
       reader.speechFuture = late.future;
-      await tester.tap(find.byKey(const ValueKey('voice-menu-search')));
+      final voice = find.byKey(const ValueKey('voice-menu-search'));
+      await Scrollable.ensureVisible(tester.element(voice), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(voice);
       await tester.pump();
+      expect(reader.listens, 2);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
