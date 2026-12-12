@@ -135,9 +135,14 @@ class MallNavigation {
 
   void tick(Duration now) {
     if (_ended) return;
-    if (cue.kind == MallCueKind.seeking && _incomingId == null) {
+    if (cue.kind == MallCueKind.seeking) {
       final started = _seekingSince ??= now;
-      if (now - started >= alignmentDelay) _set(MallCueKind.alignmentHelp);
+      if (now - started >= alignmentDelay) {
+        _set(
+          _incomingId == null ? MallCueKind.alignmentHelp : MallCueKind.lost,
+          landmark: lastConfirmed?.name,
+        );
+      }
     }
     if (_signSeenAt case final seen? when now - seen > positionValidity) {
       _visibleSign = null;

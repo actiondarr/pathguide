@@ -63,6 +63,29 @@ class Replay {
 
 void main() {
   test(
+    'retry after a fork times out without repeating the old turn and recovers',
+    () {
+      final f = MallFork();
+      final r = Replay(f)..toFork();
+      r.navigation.seekPosition(now: r.now, restartCamera: true);
+      for (var i = 1; i <= 30; i++) {
+        r.see(null, 6);
+        expect(
+          r.navigation.cue.kind,
+          i < 12 ? MallCueKind.seeking : MallCueKind.lost,
+        );
+        expect(r.navigation.cue.direction, isNull);
+        expect(r.navigation.cue.landmark, 'KFC 分叉');
+      }
+      r.see(f.corridor.endViewId, 6);
+      expect(r.navigation.cue.kind, MallCueKind.lost);
+      r.see(f.corridor.endViewId, 6);
+      expect(r.navigation.cue.kind, MallCueKind.turn);
+      expect(r.navigation.cue.direction, MallDirection.right);
+    },
+  );
+
+  test(
     'unconfirmed start offers help once per search and still needs two matches',
     () {
       final fork = MallFork();
