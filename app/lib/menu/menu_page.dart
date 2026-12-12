@@ -217,6 +217,23 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     }
   }
 
+  Widget _reviewPrices(MenuEntry entry) {
+    final english = widget.settings.language == AppLanguage.english;
+    final label = english ? 'Read price markings on this row' : '讀出同一行嘅價錢標記';
+    final amounts = entry.unpairedPrices.join(english ? ', ' : '、');
+    return OutlinedButton(
+      onPressed: _menu.busy
+          ? null
+          : () => _say(
+              english
+                  ? 'Price unconfirmed. On the same row as ${entry.name}, I read $amounts. Check the original or retake the photo.'
+                  : '未能確認價錢。喺${entry.name}同一行讀到$amounts。請核對原文或重拍。',
+              literal: true,
+            ),
+      child: Text(label, semanticsLabel: '$label ${entry.name}'),
+    );
+  }
+
   void _search() {
     ++_voiceGeneration;
     _pendingReadout = null;
@@ -617,6 +634,8 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                               '第 ${entry.page} 頁 · ${entry.section}${entry.uncertain ? " · 文字待核對" : ""}',
                             ),
                             if (entry.prices.isEmpty) const AppText('未能確認價錢'),
+                            if (entry.unpairedPrices.isNotEmpty)
+                              _reviewPrices(entry),
                             OutlinedButton(
                               onPressed: _menu.busy
                                   ? null

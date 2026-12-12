@@ -303,6 +303,63 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets(
+    'VoiceOver reads unpaired amounts only on request, after a warning',
+    (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            supportsAnnounce: true,
+          );
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      MenuLine row(String text, double x, {double y = .1}) => MenuLine(
+        text: text,
+        page: 1,
+        left: x,
+        top: y,
+        width: .15,
+        height: .03,
+        confidence: .95,
+      );
+      final reader = FakeMenuReader()
+        ..document = parseMenu([
+          row('牛腩飯', .1),
+          row(r'$48', .4),
+          row(r'$62', .7),
+          row(r'$99', .4, y: .2),
+        ], pages: 1);
+      final speaker = MenuTestSpeaker();
+      await open(tester, reader, speaker);
+      await read(tester);
+      tester.takeAnnouncements();
+      final voice = find.byKey(const ValueKey('voice-menu-search'));
+      await tester.ensureVisible(voice);
+      await tester.tap(voice);
+      await tester.pumpAndSettle();
+      final first = tester.takeAnnouncements().single.message;
+      expect(first, contains('未能確認價錢'));
+      expect(first, isNot(contains(r'$')));
+      final review = find.text('讀出同一行嘅價錢標記');
+      await tester.scrollUntilVisible(
+        review.hitTestable(),
+        100,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 10,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(review).label, contains('牛腩飯'));
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      final context = tester.takeAnnouncements().single.message;
+      expect(context, startsWith('未能確認價錢'));
+      expect(context, contains(r'$48'));
+      expect(context, contains(r'$62'));
+      expect(context, isNot(contains(r'$99')));
+      expect(speaker.utterances, isEmpty);
+    },
+  );
   testWidgets('online speech fallback asks first and can be refused', (
     tester,
   ) async {

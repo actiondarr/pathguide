@@ -1,4 +1,4 @@
-const menuParserVersion = '2026-10-23.phone-pairing.1';
+const menuParserVersion = '2026-12-13.phone-pairing.2';
 
 class MenuLine {
   const MenuLine({
@@ -30,10 +30,14 @@ class MenuEntry {
     required this.section,
     required this.page,
     required this.uncertain,
+    this.unpairedPrices = const [],
   });
   final String text, section;
   final int page;
   final bool uncertain;
+  // Available for manual review only. Never put these in searchable dish text
+  // or auto-read them as a price for this dish.
+  final List<String> unpairedPrices;
   List<String> get prices =>
       pricePattern.allMatches(text).map((m) => m.group(0)!.trim()).toList();
   String get name {
@@ -168,8 +172,7 @@ MenuDocument parseMenu(
   final cleaned = _removeCoveredMenuFragments(canonical);
   final lines = _joinMenuFragments(_joinPriceFragments(cleaned));
   final priceColumns = _menuPriceColumns(lines);
-  final paired = <MenuLine, String>{};
-  final consumed = <MenuLine>{};
+  final priceCandidates = <MenuLine, List<MenuLine>>{};
   // Pair only a price to its single unambiguous neighbouring text on the left.
   for (final price in lines.where((l) => _priceOnly(l.text))) {
     bool sameRow(MenuLine l) =>
@@ -225,11 +228,31 @@ MenuDocument parseMenu(
               ),
         )
         .toList();
-    if (candidates.length == 1 && !paired.containsKey(candidates.single)) {
-      paired[candidates.single] = '${candidates.single.text} ${price.text}';
-      consumed.add(price);
+    if (candidates.length == 1) {
+      (priceCandidates[candidates.single] ??= []).add(price);
     }
   }
+  // Check the reverse association before consuming anything. Separate amounts
+  // beside a dish can be unlabelled size options or competing OCR readings.
+  final paired = <MenuLine, String>{};
+  final unpaired = <MenuLine, List<String>>{};
+  final consumed = <MenuLine>{};
+  for (final MapEntry(key: dish, value: prices) in priceCandidates.entries) {
+    final amounts = prices
+        .expand((price) => pricePattern.allMatches(price.text))
+        .map((match) => match.group(0)!.trim())
+        .toList();
+    if (prices.length != 1 || amounts.length != 1) {
+      unpaired[dish] = List.unmodifiable(amounts);
+      continue;
+    }
+    paired[dish] = '${dish.text} ${prices.single.text}';
+    consumed.add(prices.single);
+  }
+  bool uncertain(MenuLine line) =>
+      line.confidence < .5 ||
+      (priceCandidates[line]?.any((price) => price.confidence < .5) ?? false);
+
   final grouped = <MenuLine, MenuEntry>{};
   for (final title in lines) {
     final groupName = _groupName(title.text);
@@ -297,7 +320,7 @@ MenuDocument parseMenu(
       text: '$groupName。$description。${details.map((l) => l.text).join('。')}',
       section: groupName,
       page: title.page,
-      uncertain: [title, ...options, ...details].any((l) => l.confidence < .5),
+      uncertain: [title, ...options, ...details].any(uncertain),
     );
     consumed.addAll([...options, ...details]);
   }
@@ -349,9 +372,10 @@ MenuDocument parseMenu(
     result.add(
       MenuEntry(
         text: paired[line] ?? line.text,
+        unpairedPrices: unpaired[line] ?? const [],
         section: _priceOnly(line.text) ? '未分類文字' : sections[key] ?? '未分類文字',
         page: line.page,
-        uncertain: line.confidence < 0.5,
+        uncertain: uncertain(line),
       ),
     );
   }

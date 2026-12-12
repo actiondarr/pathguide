@@ -295,6 +295,24 @@ void main() {
       expect(d.search('叉燒飯').single.spoken, contains('未能確認價錢'));
     },
   );
+  test('two separate amounts cannot silently assign the first to one dish', () {
+    final d = parseMenu([
+      line('牛腩飯', w: .2),
+      line(r'$48', x: .46, w: .08),
+      line(r'$62', x: .76, w: .08),
+      line('叉燒飯', y: .2, w: .2),
+      line(r'$45', x: .46, y: .2, w: .08),
+    ], pages: 1);
+    final dish = d.search('牛腩飯').single;
+    expect(dish.prices, isEmpty);
+    expect(dish.spoken, contains('未能確認價錢'));
+    expect(dish.spoken, isNot(contains(r'$48')));
+    expect(dish.spoken, isNot(contains(r'$62')));
+    expect(d.original, contains(r'$48'));
+    expect(d.original, contains(r'$62'));
+    expect(d.search('叉燒飯').single.prices, [r'$45']);
+  });
+
   test('ambiguous row cannot attach the same price to multiple dishes', () {
     final d = parseMenu([
       line('牛腩飯', x: .1, w: .15),
@@ -303,6 +321,20 @@ void main() {
     ], pages: 1);
     expect(d.search('牛腩飯').single.prices, isEmpty);
     expect(d.search('叉燒飯').single.prices, isEmpty);
+  });
+  test('detached prices in a single OCR box remain unconfirmed, unlike a labelled menu line', () {
+    final d = parseMenu([
+      line('牛腩飯', w: .2),
+      line(r'$48 $62', x: .4),
+      line(r'叉燒飯 小 $45 大 $60', y: .2),
+    ], pages: 1);
+    final dish = d.search('牛腩飯').single;
+    expect(dish.prices, isEmpty);
+    expect(dish.unpairedPrices, [r'$48', r'$62']);
+    final labelled = d.search('叉燒飯').single;
+    expect(labelled.prices, [r'$45', r'$60']);
+    expect(labelled.unpairedPrices, isEmpty);
+    expect(labelled.spoken, contains('包含多個價格'));
   });
   test(
     'keeps columns and pages separate, unknown numbers do not become prices',
@@ -330,4 +362,21 @@ void main() {
     expect(d.entries.single.spoken, contains('可能有誤'));
     expect(normalizeMenuText(' 牛腩饭！ '), normalizeMenuText('牛腩飯'));
   });
+  test(
+    'a separately recognized low-confidence amount warns on its dish and set',
+    () {
+      final d = parseMenu([
+        line('叉燒飯', w: .2),
+        line(r'$45', x: .4, confidence: .3),
+        line('三文治', y: .3),
+        line('雙拼', x: .7, y: .3, w: .08),
+        line(r'$33', x: .85, y: .3, w: .07, confidence: .3),
+      ], pages: 1);
+      for (final name in ['叉燒飯', '三文治']) {
+        final entry = d.search(name).single;
+        expect(entry.uncertain, isTrue, reason: name);
+        expect(entry.spoken, contains('可能有誤'), reason: name);
+      }
+    },
+  );
 }
