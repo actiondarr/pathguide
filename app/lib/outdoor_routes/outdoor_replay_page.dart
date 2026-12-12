@@ -21,6 +21,7 @@ import '../vision/vision_preview.dart';
 import '../vision/vision_source.dart';
 
 import '../navigation/navigation_models.dart';
+import '../navigation/navigation_help.dart';
 import '../navigation/navigation_services.dart';
 import '../route_memory/route_audio_note_dialog.dart';
 import '../route_memory/route_package.dart';
@@ -657,6 +658,17 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
           leading: BackButton(onPressed: _back),
           title: Text(widget.snapshot.document.name),
           actions: [
+            if (replay != null && state != OutdoorReplayState.arrived)
+              NavigationHelpButton(
+                pause: () {
+                  unawaited(_voice.suspend(true));
+                  _pause();
+                },
+                onClose: () {
+                  if (mounted && !_leaving) unawaited(_voice.suspend(false));
+                },
+                resumeHint: '關閉求助後，按「繼續重行」重新定位。',
+              ),
             if (replay != null) PromptSettingsButton(settings: settings),
           ],
         ),

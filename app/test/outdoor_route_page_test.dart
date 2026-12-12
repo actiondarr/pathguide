@@ -615,6 +615,16 @@ void main() {
         await t.tap(repeat);
         await t.pumpAndSettle();
         expect(speech.spoken.last, contains('定位暫時不足'));
+        if (authorized) {
+          await t.tap(find.byKey(const ValueKey('navigation-help')));
+          await t.pumpAndSettle();
+          expect(find.textContaining('目前沒有可用的緊急聯絡人'), findsOneWidget);
+          expect(camera.disposed, 1);
+          expect(location.stops, 1);
+          await t.tap(find.text('關閉求助'));
+          await t.pumpAndSettle();
+          expect(find.text('繼續重行'), findsOneWidget);
+        }
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
         await t.pumpAndSettle();
         expect(camera.disposed, 1);

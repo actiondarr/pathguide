@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
 import '../route_memory/route_observation_source.dart';
+import '../navigation/navigation_help.dart';
 import '../settings/app_settings.dart';
 import '../tts/flutter_tts_speaker.dart';
 import 'mall_camera.dart';
@@ -49,6 +50,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   late final FlutterTtsSpeaker _speaker;
   late MallCue _displayCue;
   late Timer _timer;
+  bool _helpOpen = false;
   bool _polling = false, _wasRunning = false, _ending = false, _saving = false;
   String? _walkingStatus, _unsavedClosure;
   int _speechEpoch = 0;
@@ -201,7 +203,17 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     unawaited(_say(_message(_displayCue)));
   }
 
+  void _pauseForHelp() {
+    _helpOpen = true;
+    ++_speechEpoch;
+    unawaited(_speaker.stop());
+    _navigation.cameraPaused();
+    _refresh();
+    unawaited(_camera.stop(reason: RouteCaptureStatus.paused));
+  }
+
   Future<void> _say(String text) async {
+    if (_helpOpen) return;
     final ticket = ++_speechEpoch;
     final accessible = MediaQuery.accessibleNavigationOf(context);
     try {
@@ -401,6 +413,14 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       child: Scaffold(
         appBar: AppBar(
           title: Text(shop.name),
+          actions: [
+            if (!_ending)
+              NavigationHelpButton(
+                pause: _pauseForHelp,
+                onClose: () => _helpOpen = false,
+                resumeHint: '關閉求助後，按「開相機辨認位置」重新核對位置同面向。',
+              ),
+          ],
           leading: IconButton(
             tooltip: t('結束導航並返回', 'End guidance and go back'),
             onPressed: _end,

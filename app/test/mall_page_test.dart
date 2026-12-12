@@ -678,6 +678,12 @@ void main() {
       await waitFor(tester, find.text('再確認入口'));
       expect(textRequests, greaterThan(0));
       expect(announcements, contains('已到 書店 記錄嘅入口位置。入口喺右邊。'));
+      await tester.tap(find.byKey(const ValueKey('navigation-help')));
+      await tester.pumpAndSettle();
+      expect(find.text('求助，導航已暫停'), findsOneWidget);
+      await tapLabel(tester, '關閉求助');
+      await waitFor(tester, find.text('開相機辨認位置'));
+      expect(find.text('再確認入口'), findsNothing);
       await tapLabel(tester, '結束導航');
       await waitFor(tester, find.text('Enter guidance'));
     },

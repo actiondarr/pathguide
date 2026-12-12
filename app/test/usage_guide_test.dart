@@ -70,6 +70,7 @@ void main() {
     expect(text, contains('設定 → 開發測試'));
     expect(text, contains(newChineseUnknown));
     expect(text, contains('可讀原文同找字詞'));
+    expect(text, contains('暫停導航並求助'));
     expect(text, contains('預選室內路線'));
     expect(text, contains('自行開啟「室內導航」'));
     expect(text, isNot(contains('我的路線')));
@@ -88,6 +89,7 @@ void main() {
     expect(text, contains('Settings → Developer testing'));
     expect(text, contains(newEnglishUnknown));
     expect(text, contains('read the original text or find words'));
+    expect(text, contains('Pause guidance and get help'));
     expect(text, contains('Check entrance or finish'));
     expect(text, contains('open Indoor navigation yourself'));
     expect(text, isNot(contains('open My routes')));

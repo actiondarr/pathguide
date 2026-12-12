@@ -24,6 +24,7 @@ import '../vision/detection.dart';
 import 'destination_store.dart';
 import 'navigation_controller.dart';
 import 'navigation_models.dart';
+import 'navigation_help.dart';
 import 'navigation_services.dart';
 import 'platform_navigation.dart';
 
@@ -630,6 +631,12 @@ class _NavigationPageState extends State<NavigationPage>
     }
   }
 
+  void _pauseForHelp() {
+    _pending = null;
+    unawaited(_stop());
+    unawaited(_nav.pause());
+  }
+
   Future<void> _pause() async {
     await _stop();
     await _nav.pause();
@@ -661,11 +668,21 @@ class _NavigationPageState extends State<NavigationPage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AppText(
-                instruction,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  Expanded(
+                    child: AppText(
+                      instruction,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  NavigationHelpButton(
+                    pause: _pauseForHelp,
+                    resumeHint: '關閉求助後，按「繼續導航」重新定位。',
+                  ),
+                ],
               ),
               if (guiding)
                 AppText(
