@@ -87,6 +87,7 @@ class _NavigationPageState extends State<NavigationPage>
     WidgetsBinding.instance.addObserver(this);
     _voiceOutput = SpeechCoordinator(_NavigationOutput(this));
     _recognition = RecognitionSession(
+      speakObjects: () => widget.settings.objectSpeech,
       createSource: widget.visionFactory ?? () => PlatformVision(),
       announcer: Announcer(
         speaker: _voiceOutput.channel(SpeechChannel.environment),
@@ -149,6 +150,11 @@ class _NavigationPageState extends State<NavigationPage>
   }
 
   void _settingsChanged() {
+    _recognition.announcer.minSpeakScore = widget.settings.speakThreshold;
+    if (!widget.settings.objectSpeech) {
+      _recognition.announcer.enabled = false;
+      unawaited(_voiceOutput.stopOwned(SpeechChannel.environment));
+    }
     if (mounted) setState(() {});
   }
 
@@ -680,7 +686,7 @@ class _NavigationPageState extends State<NavigationPage>
                   ),
                   if (_recognize) ...[
                     AppText(_recognition.status),
-                    const AppText('辨識只提供物件名稱；未量度距離，不提供避障指令。'),
+                    const AppText('辨識提供物件名稱及可確認的畫面方位。未量度距離，不提供避障指令。'),
                     if (_recognition.ready)
                       SizedBox(
                         height: 220,

@@ -139,6 +139,13 @@ void main() {
 
       await read(tester);
       expect(speaker.utterances, isEmpty);
+      final status = tester.getSemantics(
+        find.byKey(const ValueKey('menu-status')),
+      );
+      expect(status.label, contains('辨識完成'));
+      expect(status.label, contains('部分文字'));
+      expect(status.label, contains('次序待核對'));
+      expect(status.label, isNot(contains('Exit A')));
       expect(find.text('版面次序待核對，請逐區閱讀。'), findsOneWidget);
       expect(find.text('可能只讀到部分文字，可查看現有內容或重拍。'), findsOneWidget);
       await tap('Exit A');

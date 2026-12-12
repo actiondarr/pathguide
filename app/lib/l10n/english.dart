@@ -84,7 +84,7 @@ const english = <String, String>{
       "Read text requires an iPhone with iOS 16 or later.",
   "正在開啟相機或相簿。": "Opening the camera or photo library.",
   "正在手機上辨識文字。": "Recognizing text on this phone.",
-  "拍攝或選取一張照片。": "Take or choose a photo.",
+  "拍攝或選取一張照片。拍攝時將鏡頭對準文字，保持平穩，避免反光。": "Take or choose a photo. Aim the camera at the text, hold steady and avoid glare.",
   "暫未讀到文字，請重拍或選另一張照片。": "No text found. Retake the photo or choose another.",
   "辨識完成。請選擇要讀出的文字。": "Recognition complete. Choose what to read aloud.",
   "可能只讀到部分文字，可查看現有內容或重拍。": "Recognition may be partial. Read the available text or retake the photo.",
@@ -285,7 +285,7 @@ const english = <String, String>{
   "清除此手機地點": "Clear places on this phone",
   "錄製路線（開發中）": "Route recording (in development)",
   "導航時辨識": "Recognize while navigating",
-  "辨識只提供物件名稱；未量度距離，不提供避障指令。": "Recognition gives object names only. Distance is not measured and obstacle avoidance is unavailable.",
+  "辨識提供物件名稱及可確認的畫面方位。未量度距離，不提供避障指令。": "Recognition gives object names and positions in the frame when available. Distance is not measured and obstacle avoidance is unavailable.",
   "導航提示優先；辨識結果不排隊。":
       "Navigation speech takes priority. Recognition results are not queued.",
   "撥號": "Call",

@@ -99,7 +99,7 @@ class RecognitionSession extends ChangeNotifier {
                   : '辨識中';
               _armFreshness(generation);
               announcer.enabled = speakObjects?.call() ?? true;
-              announcer.onFrame(value.detections);
+              if (announcer.enabled) announcer.onFrame(value.detections);
               _notify();
             },
             onError: (Object error) => _streamFailed(generation),

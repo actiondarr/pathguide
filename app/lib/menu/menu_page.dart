@@ -234,7 +234,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     if (_menu.state == MenuState.acquiring) return '正在開啟相機或相簿。';
     if (_menu.state == MenuState.recognizing) return '正在手機上辨識文字。';
     if (_menu.state == MenuState.failed) return _menu.message;
-    if (document == null) return '拍攝或選取一張照片。';
+    if (document == null) return '拍攝或選取一張照片。拍攝時將鏡頭對準文字，保持平穩，避免反光。';
     if (document.readingLines.isEmpty) return '暫未讀到文字，請重拍或選另一張照片。';
     return '辨識完成。請選擇要讀出的文字。';
   }
@@ -291,18 +291,14 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     }
   }
 
-  List<Widget> _readingResults(MenuDocument document) {
-    final result = readingSections(document.readingLines);
+  List<Widget> _readingResults(
+    ({List<MenuLine> lines, bool uncertainOrder}) result,
+  ) {
     final query = _word.trim().toLowerCase();
     final matches = result.lines
         .where((line) => line.text.toLowerCase().contains(query))
         .toList();
     return [
-      if (document.readingLimited ||
-          document.warnings.isNotEmpty ||
-          result.lines.any((line) => line.confidence < .5))
-        const AppText('可能只讀到部分文字，可查看現有內容或重拍。'),
-      if (result.uncertainOrder) const AppText('版面次序待核對，請逐區閱讀。'),
       if (result.lines.isNotEmpty) ...[
         FilledButton.icon(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
@@ -361,6 +357,23 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final document = _menu.document;
     final results = _menu.results;
+    final reading = widget.generalReading && !_showMenu;
+    final sections = reading && document != null
+        ? readingSections(document.readingLines)
+        : null;
+    final status = [
+      if (reading) _readingStatus(document) else _menu.message,
+      if (sections != null &&
+          sections.lines.isNotEmpty &&
+          document != null) ...[
+        if (document.readingLimited ||
+            document.truncated ||
+            document.warnings.isNotEmpty ||
+            sections.lines.any((line) => line.confidence < .5))
+          '可能只讀到部分文字，可查看現有內容或重拍。',
+        if (sections.uncertainOrder) '版面次序待核對，請逐區閱讀。',
+      ],
+    ];
     return Scaffold(
       appBar: AppBar(
         title: AppText(widget.generalReading ? '閱讀文字' : '菜單閱讀'),
@@ -426,13 +439,13 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                     : '本輪菜單閱讀先支援 iPhone，繁體中文辨識需要 iOS 16 或以上。',
               ),
             Semantics(
-              // Result speech has one explicit output path; do not announce it twice.
-              liveRegion: widget.generalReading && !_showMenu,
-              child: AppText(
-                widget.generalReading && !_showMenu
-                    ? _readingStatus(document)
-                    : _menu.message,
-                key: const ValueKey('menu-status'),
+              key: const ValueKey('menu-status'),
+              liveRegion: reading,
+              excludeSemantics: true,
+              label: status.map(context.tr).join(' '),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final line in status) AppText(line)],
               ),
             ),
             if (_speechMessage != null) AppText(_speechMessage!),
@@ -494,7 +507,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                 '拍攝時將菜單文字放入鏡頭，盡量保持平穩及避免反光。密集菜單可近距離分區拍攝。使用系統相機拍照，再選擇使用照片；照片只用於本次讀字，不加入訓練上傳。',
               ),
             if (widget.generalReading && document != null) ...[
-              if (!_showMenu) ..._readingResults(document),
+              if (sections != null) ..._readingResults(sections),
               if (_showMenu && document.menuUnavailable)
                 const AppText('部分菜單內容未能辨識。'),
             ],
