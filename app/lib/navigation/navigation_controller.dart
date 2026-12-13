@@ -92,16 +92,20 @@ class NavigationController extends ChangeNotifier {
     _changed();
   }
 
+  void _setDestination(Place? place) {
+    destination = place;
+    route = null;
+    progress = null;
+    session = null;
+  }
+
   Future<void> search(String text) async {
     final query = text.trim();
     if (query.isEmpty || hasTask) return;
     _lastQuery = query;
     final generation = ++_generation;
     _calculationGeneration = null;
-    destination = null;
-    route = null;
-    progress = null;
-    session = null;
+    _setDestination(null);
     state = NavigationState.searching;
     results = [];
     message = '正在搜尋目的地。';
@@ -149,11 +153,8 @@ class NavigationController extends ChangeNotifier {
     if (active) return;
     _lastRecalculation = null;
     _started = false;
-    destination = place;
+    _setDestination(place);
     results = [];
-    route = null;
-    progress = null;
-    session = null;
     await _calculate(false);
   }
 
@@ -433,10 +434,7 @@ class NavigationController extends ChangeNotifier {
 
   Future<void> end() async {
     await pause();
-    destination = null;
-    route = null;
-    progress = null;
-    session = null;
+    _setDestination(null);
     fix = null;
     _started = false;
     state = NavigationState.idle;

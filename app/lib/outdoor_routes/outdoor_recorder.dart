@@ -156,20 +156,14 @@ class OutdoorRecorder {
   }
 
   void unavailable({required bool permission}) {
-    if (checkingResume) {
-      _interrupt(
-        permission
-            ? OutdoorRecordingState.permission
-            : OutdoorRecordingState.resumeFailed,
-        hasGap: false,
-      );
-    } else if (!manuallyPaused && !atCapacity) {
-      _interrupt(
-        permission
-            ? OutdoorRecordingState.permission
-            : OutdoorRecordingState.weak,
-      );
-    }
+    if (manuallyPaused || atCapacity) return;
+    final failure = checkingResume
+        ? OutdoorRecordingState.resumeFailed
+        : OutdoorRecordingState.weak;
+    _interrupt(
+      permission ? OutdoorRecordingState.permission : failure,
+      hasGap: !checkingResume,
+    );
   }
 
   void _interrupt(OutdoorRecordingState state, {bool hasGap = true}) {
@@ -207,8 +201,8 @@ class OutdoorRecorder {
     }
     final age = wallTime.difference(sample);
     if (age > outdoorFixAge || age < const Duration(seconds: -1)) return;
+    _lastSample = sample;
     if (!usableOutdoorFix(fix, now, wallTime)) {
-      _lastSample = sample;
       if (checkingResume) {
         _resumeCandidate = null;
         return;
@@ -216,7 +210,6 @@ class OutdoorRecorder {
       _interrupt(OutdoorRecordingState.weak);
       return;
     }
-    _lastSample = sample;
 
     if (checkingResume) {
       _checkResume(fix, now, age);
@@ -301,7 +294,12 @@ class OutdoorRecorder {
     }
     final anchor = _segments.last.last;
     final moved = anchor.coordinate.distanceTo(point.coordinate);
-    final threshold = math.max(4.0, 0.65 * (point.accuracy + anchor.accuracy));
+    double thresholdFrom(OutdoorPoint from) =>
+        math.max(4.0, 0.65 * (point.accuracy + from.accuracy));
+    if (moved < thresholdFrom(anchor)) {
+      _candidate = null;
+      return;
+    }
     final candidate = _candidate;
     if (candidate != null) {
       final candidateDistance = anchor.coordinate.distanceTo(
@@ -319,14 +317,9 @@ class OutdoorRecorder {
             outdoorBearing(anchor.coordinate, point.coordinate),
           ).abs() <=
           60;
-      if (moved >= threshold &&
-          sameDirection &&
-          moved >= candidateDistance + minimumProgress) {
+      if (sameDirection && moved >= candidateDistance + minimumProgress) {
         _append(candidate, now);
-        _candidate =
-            !atCapacity &&
-                fromCandidate >=
-                    math.max(4.0, 0.65 * (candidate.accuracy + point.accuracy))
+        _candidate = !atCapacity && fromCandidate >= thresholdFrom(candidate)
             ? point
             : null;
         return;
@@ -337,8 +330,7 @@ class OutdoorRecorder {
         candidateBearing,
         outdoorBearing(candidate.coordinate, point.coordinate),
       ).abs();
-      if (moved >= threshold &&
-          (candidate.speed ?? 0) > 0 &&
+      if ((candidate.speed ?? 0) > 0 &&
           (_speed ?? 0) > 0 &&
           fromCandidate >= 1.5 &&
           bend >= 50 &&
@@ -349,13 +341,11 @@ class OutdoorRecorder {
       }
       // Keep the point while small, consistent GPS updates accumulate evidence
       // of progress. Replacing it each time can leave a slow walk unrecorded.
-      if (moved >= threshold &&
-          sameDirection &&
-          moved >= candidateDistance - minimumProgress) {
+      if (sameDirection && moved >= candidateDistance - minimumProgress) {
         return;
       }
     }
-    _candidate = moved >= threshold ? point : null;
+    _candidate = point;
   }
 
   void _append(OutdoorPoint point, Duration now) {

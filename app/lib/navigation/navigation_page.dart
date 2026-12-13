@@ -585,14 +585,20 @@ class _NavigationPageState extends State<NavigationPage>
                 child: AppText(text),
               ),
       );
+
+  bool get _canChooseDestination => !_nav.busy && !_listening;
+
+  VoidCallback? _destinationTap(VoidCallback select) {
+    if (!_canChooseDestination) return null;
+    return () {
+      FocusManager.instance.primaryFocus?.unfocus();
+      select();
+    };
+  }
+
   Widget _saved(SavedDestination saved, {required bool favorite}) => ListTile(
     title: AppText(saved.label),
-    onTap: _nav.busy || _listening
-        ? null
-        : () {
-            FocusManager.instance.primaryFocus?.unfocus();
-            _nav.selectSaved(saved);
-          },
+    onTap: _destinationTap(() => _nav.selectSaved(saved)),
     trailing: favorite
         ? PopupMenuButton<String>(
             tooltip: context.tr('管理 ${saved.label}'),
@@ -742,6 +748,7 @@ class _NavigationPageState extends State<NavigationPage>
   Widget build(BuildContext context) {
     final nav = _nav, route = nav.route, place = nav.destination;
     final hasTask = nav.hasTask;
+    final previewReady = nav.state == NavigationState.preview && route != null;
     return SafeArea(
       child: Column(
         children: [
@@ -807,7 +814,7 @@ class _NavigationPageState extends State<NavigationPage>
                 if (!hasTask) ...[
                   TextField(
                     controller: _query,
-                    enabled: !_listening && !nav.busy,
+                    enabled: _canChooseDestination,
                     decoration: InputDecoration(
                       labelText: context.tr('搜尋目的地'),
                       hintText: context.tr('輸入香港地點或地址'),
@@ -817,9 +824,7 @@ class _NavigationPageState extends State<NavigationPage>
                   ),
                   _button(
                     '搜尋',
-                    !nav.busy && !_listening
-                        ? () => _search(_query.text)
-                        : null,
+                    _canChooseDestination ? () => _search(_query.text) : null,
                     primary: true,
                   ),
                   if (nav.busy) _button('取消查詢', () => nav.end()),
@@ -842,12 +847,7 @@ class _NavigationPageState extends State<NavigationPage>
                     ListTile(
                       title: Text(result.name),
                       subtitle: Text(result.address),
-                      onTap: nav.busy || _listening
-                          ? null
-                          : () {
-                              FocusManager.instance.primaryFocus?.unfocus();
-                              nav.select(result);
-                            },
+                      onTap: _destinationTap(() => nav.select(result)),
                     ),
                 ],
                 if (place != null) ...[
@@ -904,13 +904,10 @@ class _NavigationPageState extends State<NavigationPage>
                   ],
                   if (!hasTask)
                     _button(
-                      nav.state == NavigationState.preview && route != null
-                          ? '開始導航'
-                          : '重新取得路線',
-                      nav.busy || _listening
+                      previewReady ? '開始導航' : '重新取得路線',
+                      !_canChooseDestination
                           ? null
-                          : nav.state == NavigationState.preview &&
-                                route != null
+                          : previewReady
                           ? nav.start
                           : nav.retryPreview,
                       primary: true,

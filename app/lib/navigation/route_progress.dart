@@ -41,12 +41,10 @@ class RouteGeometry {
   }
 
   double align(Coordinate p, double minimum) {
-    final candidates = projections(p)
+    final match = projections(p)
         .where((c) => c.along >= minimum - 2)
-        .toList();
-    return candidates.isEmpty
-        ? minimum
-        : math.max(minimum, candidates.first.along);
+        .firstOrNull;
+    return match == null ? minimum : math.max(minimum, match.along);
   }
 }
 
@@ -152,14 +150,13 @@ class RouteProgress {
     }
     _offSince = null;
     _offEvidence = 0;
-    final local = candidates
+    final selected = candidates
         .where((p) => p.along >= along - 20 && p.along <= along + 120)
-        .toList();
-    if (local.isEmpty) {
+        .firstOrNull;
+    if (selected == null) {
       resetEvidence();
       return const ProgressUpdate(uncertain: true);
     }
-    final selected = local.first;
     final ambiguous = candidates.any(
       (p) =>
           (p.along - selected.along).abs() > 40 &&

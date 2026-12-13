@@ -340,6 +340,35 @@ void main() {
 
     setUp(() => replay = OutdoorReplay(cornerRoute()));
 
+    test('a queued fix is ignored for recording but withdraws replay guidance', () {
+      record(0, 0, 0);
+      walk(0, 0, 0, speed: 0);
+      expect(replay.canCheckFacing(elapsed(0)), isTrue);
+      final delayed = fix(1, 5, 0, received: 7);
+      recorder.fix(delayed, elapsed(7), at(7));
+      replay.fix(delayed, elapsed(7), at(7));
+      expect(recorder.currentPosition?.time, at(0));
+      expect(recorder.state, OutdoorRecordingState.recording);
+      expect(recorder.hasGap, isFalse);
+      expect(replay.state, OutdoorReplayState.weak);
+      expect(replay.canCheckFacing(elapsed(7)), isFalse);
+      walk(8, 0, 0, speed: 0);
+      expect(replay.canCheckFacing(elapsed(8)), isTrue);
+    });
+
+    test('reacquiring the start replaces both position and accuracy', () {
+      walk(0, -5, 0, speed: 0);
+      replay.tick(elapsed(8));
+      expect(replay.state, OutdoorReplayState.weak);
+      walk(9, 0, 0, accuracy: 10, speed: 0);
+      walk(12, 6, 0);
+      expect(replay.state, OutdoorReplayState.checkingDirection);
+      expect(replay.along, 0);
+      walk(15, 11, 0);
+      expect(replay.state, OutdoorReplayState.following);
+      expect(replay.along, closeTo(11, 0.1));
+    });
+
     test(
       'a start bearing checks phone alignment without advancing GPS progress',
       () {
