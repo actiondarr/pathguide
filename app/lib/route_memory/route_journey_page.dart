@@ -220,12 +220,16 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
     }
   }
 
-  Future<void> _mark(String type, String label, {String? direction}) async {
-    if (_markBusy || c!.busy) {
+  bool _canStartMark(RecordedRouteController controller) {
+    if (_markBusy || controller.busy) {
       unawaited(_feedback(t('記錄中', 'Recording')));
-      return;
+      return false;
     }
-    if (!c!.canCapture) return;
+    return controller.canCapture;
+  }
+
+  Future<void> _mark(String type, String label, {String? direction}) async {
+    if (!_canStartMark(c!)) return;
     setState(() => _markBusy = true);
     unawaited(_feedback(label));
     final ok = await c!.mark(type, label, direction: direction);
@@ -248,11 +252,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
   Future<void> _showMoreMarks() async {
     final controller = c!;
     if (_moreMarksOpen || _pendingLandmark != null) return;
-    if (_markBusy || controller.busy) {
-      unawaited(_feedback(t('記錄中', 'Recording')));
-      return;
-    }
-    if (!controller.canCapture) return;
+    if (!_canStartMark(controller)) return;
 
     _moreMarksOpen = true;
     controller.setManualEntryPending(true);
@@ -265,6 +265,15 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
               Navigator.pop(dialogContext, type);
             }
           }
+
+          Widget noteButton(String zh, String en, String action) => button(
+            zh,
+            en,
+            controller.canEdit &&
+                    controller.nodes.any((n) => n.markType != null)
+                ? () => close(action)
+                : null,
+          );
 
           return ListenableBuilder(
             listenable: controller,
@@ -281,23 +290,9 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
                       item.value.$2,
                       controller.canCapture ? () => close(item.key) : null,
                     ),
-                  button(
-                    '文字備註',
-                    'Text note',
-                    controller.canEdit &&
-                            controller.nodes.any((n) => n.markType != null)
-                        ? () => close(_textNoteAction)
-                        : null,
-                  ),
+                  noteButton('文字備註', 'Text note', _textNoteAction),
                   if (RouteNoteAudio.supported)
-                    button(
-                      '錄音備註',
-                      'Audio note',
-                      controller.canEdit &&
-                              controller.nodes.any((n) => n.markType != null)
-                          ? () => close(_audioNoteAction)
-                          : null,
-                    ),
+                    noteButton('錄音備註', 'Audio note', _audioNoteAction),
                 ],
               ),
               actions: [
@@ -1495,7 +1490,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
     Text(
       '${c!.nodes.length} ${t('個路標', 'landmarks')} · ${c!.document?.complete == true ? t('資料已齊，可保存重行版本', 'Ready to save for replay') : t('尚有資料未確認，只能保存草稿', 'Incomplete confirmations; draft only')}',
     ),
-    for (var i = 0; i < c!.nodes.length; i++)
+    for (final (i, node) in c!.nodes.indexed)
       Card(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -1503,7 +1498,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '${i + 1}. ${c!.nodes[i].nameZh} · ${c!.nodes[i].floor?.label ?? t('樓層未確認', 'Floor unknown')} · ${_evidenceName(c!.nodes[i].floorEvidence)}',
+                '${i + 1}. ${node.nameZh} · ${node.floor?.label ?? t('樓層未確認', 'Floor unknown')} · ${_evidenceName(node.floorEvidence)}',
               ),
               if (i > 0)
                 Text(
@@ -1514,26 +1509,22 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
                 'Edit landmark',
                 c!.canEdit ? () => _editLandmark(index: i) : null,
               ),
-              if (c!.nodes[i].markType != null)
+              if (node.markType != null)
                 button(
-                  c!.nodes[i].textNote == null ? '加入文字備註' : '編輯文字備註',
-                  c!.nodes[i].textNote == null
-                      ? 'Add text note'
-                      : 'Edit text note',
+                  node.textNote == null ? '加入文字備註' : '編輯文字備註',
+                  node.textNote == null ? 'Add text note' : 'Edit text note',
                   c!.canEdit ? () => _editMarkNote(c!.nodes[i]) : null,
                 ),
-              if (RouteNoteAudio.supported && c!.nodes[i].markType != null)
+              if (RouteNoteAudio.supported && node.markType != null)
                 button(
-                  c!.nodes[i].audioNote == null ? '加入錄音備註' : '編輯錄音備註',
-                  c!.nodes[i].audioNote == null
-                      ? 'Add audio note'
-                      : 'Edit audio note',
+                  node.audioNote == null ? '加入錄音備註' : '編輯錄音備註',
+                  node.audioNote == null ? 'Add audio note' : 'Edit audio note',
                   c!.canEdit ? () => _editAudioNote(c!.nodes[i]) : null,
                 ),
               button(
                 '補拍同一路標',
                 'Add another view',
-                c!.canCapture && c!.viewsFor(c!.nodes[i].id) < 4
+                c!.canCapture && c!.viewsFor(node.id) < 4
                     ? () => _editLandmark(index: i, addView: true)
                     : null,
               ),
@@ -1543,10 +1534,8 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
       ),
     if (!c!.automaticRecording)
       button(
-        c!.automaticRecording ? '手動補記重要位置' : '記錄下一個路標',
-        c!.automaticRecording
-            ? 'Mark important point manually'
-            : 'Record next landmark',
+        '記錄下一個路標',
+        'Record next landmark',
         c!.canCapture ? () => _editLandmark() : null,
         primary: true,
       ),

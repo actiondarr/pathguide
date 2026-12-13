@@ -190,6 +190,12 @@ class RecordedRouteController extends ChangeNotifier {
     _recordingAnchor = null;
   }
 
+  void _resetRecordingContext() {
+    _withdrawFloorContext();
+    _recordingConnector = null;
+    _floorCandidates = const [];
+  }
+
   void markFloorUnknown() {
     if (!canEdit) return;
     _withdrawFloorContext();
@@ -415,6 +421,20 @@ class RecordedRouteController extends ChangeNotifier {
           preprocessRevision: RouteLocalizer.preprocessRevision,
         );
   bool _current(int op) => !_disposed && _foreground && op == _epoch;
+  int _beginOperation() {
+    final op = ++_epoch;
+    _busy = true;
+    _changed();
+    return op;
+  }
+
+  // A late completion must not unlock a newer operation after pause or restart.
+  void _finishOperation(int op) {
+    if (!_current(op)) return;
+    _busy = false;
+    _changed();
+  }
+
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -434,9 +454,7 @@ class RecordedRouteController extends ChangeNotifier {
 
   Future<void> refresh() async {
     if (_disposed || !_foreground || _busy) return;
-    final op = ++_epoch;
-    _busy = true;
-    _changed();
+    final op = _beginOperation();
     try {
       final all = await store.list();
       final captured = <RouteLibraryEntry>[];
@@ -467,10 +485,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
   }
 
@@ -486,9 +501,7 @@ class RecordedRouteController extends ChangeNotifier {
     if (_disposed || !_foreground || notice == 'stopUnconfirmed') return;
     _localizer?.dispose();
     _localizer = null;
-    _withdrawFloorContext();
-    _recordingConnector = null;
-    _floorCandidates = const [];
+    _resetRecordingContext();
     _manualEntryPending = false;
     automaticRecording = automatic;
     automaticCandidates = 0;
@@ -529,11 +542,9 @@ class RecordedRouteController extends ChangeNotifier {
       _changed();
       return;
     }
-    final op = ++_epoch;
-    _busy = true;
     problem = null;
     notice = 'starting';
-    _changed();
+    final op = _beginOperation();
     try {
       final status = await source.start(
         routeId: _id!,
@@ -549,10 +560,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
   }
 
@@ -773,8 +781,8 @@ class RecordedRouteController extends ChangeNotifier {
       return true;
     } catch (e) {
       if (_current(op)) {
+        _error(e);
         if (automatic) {
-          _error(e);
           final pauseEpoch = _epoch + 1;
           await pause();
           if (!_disposed &&
@@ -784,23 +792,17 @@ class RecordedRouteController extends ChangeNotifier {
             notice = 'automaticFailed';
             _changed();
           }
-        } else {
-          _error(e);
-          if (attemptedAtUtc != null) {
-            _recordMarkFailure(
-              markType!,
-              direction,
-              attemptedAtUtc,
-              RouteMarkFailureReason.capture,
-            );
-          }
+        } else if (attemptedAtUtc != null) {
+          _recordMarkFailure(
+            markType!,
+            direction,
+            attemptedAtUtc,
+            RouteMarkFailureReason.capture,
+          );
         }
       }
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
     return false;
   }
@@ -1003,16 +1005,12 @@ class RecordedRouteController extends ChangeNotifier {
       if (name.trim().isEmpty || name.length > 120) return;
       _name = name.trim();
     }
-    _withdrawFloorContext();
-    _recordingConnector = null;
-    _floorCandidates = const [];
+    _resetRecordingContext();
     _automaticTimer?.cancel();
-    final op = ++_epoch;
-    _busy = true;
     _running = false;
     _stopping = true;
     problem = null;
-    _changed();
+    final op = _beginOperation();
     try {
       final stopped = await source.stop();
       await analyzer.cancel();
@@ -1048,10 +1046,7 @@ class RecordedRouteController extends ChangeNotifier {
       }
     } finally {
       _stopping = false;
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
   }
 
@@ -1059,10 +1054,8 @@ class RecordedRouteController extends ChangeNotifier {
     await pause();
     if (_disposed || !_foreground || notice == 'stopUnconfirmed') return;
     _clearSelection();
-    final op = ++_epoch;
-    _busy = true;
     problem = null;
-    _changed();
+    final op = _beginOperation();
     try {
       final version = recording
           ? (entry.draftVersion ?? entry.activeVersion)
@@ -1140,10 +1133,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
   }
 
@@ -1249,10 +1239,7 @@ class RecordedRouteController extends ChangeNotifier {
         _error(e);
       }
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
     return false;
   }
@@ -1305,9 +1292,7 @@ class RecordedRouteController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
-    _withdrawFloorContext();
-    _recordingConnector = null;
-    _floorCandidates = const [];
+    _resetRecordingContext();
     _automaticTimer?.cancel();
     if (_disposed) return;
     final op = ++_epoch;
@@ -1344,9 +1329,7 @@ class RecordedRouteController extends ChangeNotifier {
   Future<void> delete(RouteLibraryEntry entry) async {
     await pause();
     if (_disposed || !_foreground || notice == 'stopUnconfirmed') return;
-    final op = ++_epoch;
-    _busy = true;
-    _changed();
+    final op = _beginOperation();
     try {
       await store.delete(
         entry.id,
@@ -1361,10 +1344,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
     await refresh();
   }
@@ -1373,9 +1353,7 @@ class RecordedRouteController extends ChangeNotifier {
     if (_busy || _disposed || !_foreground) return;
     await pause();
     if (notice == 'stopUnconfirmed') return;
-    final op = ++_epoch;
-    _busy = true;
-    _changed();
+    final op = _beginOperation();
     try {
       await store.rollback(entry.id, version, expectedRevision: entry.revision);
       if (_current(op)) {
@@ -1385,10 +1363,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
     await refresh();
   }
@@ -1437,9 +1412,7 @@ class RecordedRouteController extends ChangeNotifier {
 
   Future<void> cleanup() async {
     if (_busy || _disposed || !_foreground) return;
-    final op = ++_epoch;
-    _busy = true;
-    _changed();
+    final op = _beginOperation();
     try {
       await store.pruneHistory();
       if (!_current(op)) return;
@@ -1448,10 +1421,7 @@ class RecordedRouteController extends ChangeNotifier {
     } catch (e) {
       if (_current(op)) _error(e);
     } finally {
-      if (_current(op)) {
-        _busy = false;
-        _changed();
-      }
+      _finishOperation(op);
     }
     if (_current(op)) await refresh();
   }

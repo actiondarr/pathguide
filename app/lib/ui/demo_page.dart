@@ -1590,7 +1590,24 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       fontSize: 12,
       fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
     );
+    Widget detail(
+      String text, {
+      Color color = Colors.redAccent,
+      double width = 200,
+      double fontSize = 9,
+    }) => Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: SizedBox(
+        width: width,
+        child: SelectableText(
+          text,
+          style: style.copyWith(color: color, fontSize: fontSize),
+        ),
+      ),
+    );
+
     final geo = _geometryWarning();
+    final diagnostics = _diagnostics;
     return _glass(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1605,144 +1622,71 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
             style: style,
           ),
           AppText('檢測框   ${_detections.length}', style: style),
-          if (geo != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: SizedBox(
-                width: 210,
-                child: SelectableText(
-                  geo,
-                  style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                ),
-              ),
-            ),
+          if (geo != null) detail(geo, width: 210),
           // ---- 诊断计数：这几个数字直接指出链路卡在哪一环 ----
           // 「分析帧」为 0（红色）说明相机分析回路根本没跑起来；
           // 「最高分」低于阈值（橙色）说明模型没给出高分，问题在模型或输入；
           // 「跳过」非空则直接写出被跳过的原因。
-          if (_diagnostics != null) ...<Widget>[
+          if (diagnostics != null) ...<Widget>[
             AppText(
-              '分析幀   ${_diagnostics!.analyzedFrames}',
+              '分析幀   ${diagnostics.analyzedFrames}',
               style: style.copyWith(
-                color: _diagnostics!.analyzedFrames == 0
+                color: diagnostics.analyzedFrames == 0
                     ? Colors.redAccent
                     : Colors.white,
               ),
             ),
-            if (_diagnostics!.analyzeErrors > 0)
+            if (diagnostics.analyzeErrors > 0)
               AppText(
-                '分析錯誤 ${_diagnostics!.analyzeErrors}',
+                '分析錯誤 ${diagnostics.analyzeErrors}',
                 style: style.copyWith(color: Colors.redAccent),
               ),
             AppText(
-              '分數     ${_diagnostics!.frameMinScore.toStringAsFixed(2)}'
-              '~${_diagnostics!.frameMaxScore.toStringAsFixed(2)}',
+              '分數     ${diagnostics.frameMinScore.toStringAsFixed(2)}'
+              '~${diagnostics.frameMaxScore.toStringAsFixed(2)}',
               style: style.copyWith(
                 // 模型最后一层是 sigmoid，分数必在 [0,1]。超过 1 就是解码错了。
-                color: _diagnostics!.frameMaxScore > 1.0
+                color: diagnostics.frameMaxScore > 1.0
                     ? Colors.redAccent
-                    : (_diagnostics!.frameMaxScore >= _threshold
+                    : (diagnostics.frameMaxScore >= _threshold
                           ? Colors.greenAccent
                           : Colors.orangeAccent),
               ),
             ),
-            if (_diagnostics!.invalidDetections > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 200,
-                  child: SelectableText(
-                    // 分类计数：三种原因指向完全不同的故障，只有总数时无法区分。
-                    '無效 ${_diagnostics!.invalidDetections}\n'
-                    '${_invalidReasonText()}\n'
-                    '${_diagnostics!.invalidSample}',
-                    style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                  ),
-                ),
+            if (diagnostics.invalidDetections > 0)
+              detail(
+                '無效 ${diagnostics.invalidDetections}\n'
+                '${_invalidReasonText(diagnostics.invalidByReason)}\n'
+                '${diagnostics.invalidSample}',
               ),
-            // 任何诊断都显示时，一并显示解码统计（raw vs decoded 的范围对照）。
-            if (_diagnostics!.decodeStats.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 210,
-                  child: SelectableText(
-                    _diagnostics!.decodeStats,
-                    style: style.copyWith(
-                      color: Colors.lightGreenAccent,
-                      fontSize: 8,
-                    ),
-                  ),
-                ),
+            if (diagnostics.decodeStats.isNotEmpty)
+              detail(
+                diagnostics.decodeStats,
+                color: Colors.lightGreenAccent,
+                width: 210,
+                fontSize: 8,
               ),
-            // 输入/输出缓冲的真实内容。只在出现无效检测时显示，避免平时刷屏。
-            if (_diagnostics!.invalidDetections > 0) ...<Widget>[
-              if (_diagnostics!.inputStats.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: SizedBox(
-                    width: 200,
-                    child: SelectableText(
-                      '輸入 ${_diagnostics!.inputStats}',
-                      style: style.copyWith(color: Colors.cyan, fontSize: 9),
-                    ),
-                  ),
-                ),
-              if (_diagnostics!.outputStats.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: SizedBox(
-                    width: 200,
-                    child: SelectableText(
-                      '輸出 ${_diagnostics!.outputStats}',
-                      style: style.copyWith(color: Colors.cyan, fontSize: 9),
-                    ),
-                  ),
-                ),
+            // 只在出现无效检测时显示输入和输出，以免刷屏。
+            if (diagnostics.invalidDetections > 0) ...[
+              if (diagnostics.inputStats.isNotEmpty)
+                detail('輸入 ${diagnostics.inputStats}', color: Colors.cyan),
+              if (diagnostics.outputStats.isNotEmpty)
+                detail('輸出 ${diagnostics.outputStats}', color: Colors.cyan),
             ],
-            // 缓冲指针快照：一直显示。异常发生在推理中途时，
-            // 只有初始化时记下的这份数值还能看。
-            if (_diagnostics!.bufferState.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 200,
-                  child: SelectableText(
-                    _diagnostics!.bufferState,
-                    style: style.copyWith(
-                      color: Colors.cyanAccent,
-                      fontSize: 8,
-                    ),
-                  ),
-                ),
+            if (diagnostics.bufferState.isNotEmpty)
+              detail(
+                diagnostics.bufferState,
+                color: Colors.cyanAccent,
+                fontSize: 8,
               ),
-            if (_diagnostics!.analyzeErrors > 0 &&
-                _diagnostics!.analyzeError.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 190,
-                  child: SelectableText(
-                    // 异常的完整类型与消息直接摆在屏幕上。
-                    // 真机上没有 logcat 可用，这行文字是唯一的线索来源。
-                    _diagnostics!.analyzeError,
-                    style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                  ),
-                ),
-              ),
-            if (_diagnostics!.skippedReason.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 190,
-                  child: SelectableText(
-                    _diagnostics!.skippedReason,
-                    style: style.copyWith(
-                      color: Colors.orangeAccent,
-                      fontSize: 9,
-                    ),
-                  ),
-                ),
+            if (diagnostics.analyzeErrors > 0 &&
+                diagnostics.analyzeError.isNotEmpty)
+              detail(diagnostics.analyzeError, width: 190),
+            if (diagnostics.skippedReason.isNotEmpty)
+              detail(
+                diagnostics.skippedReason,
+                color: Colors.orangeAccent,
+                width: 190,
               ),
           ],
           AppText(
@@ -1792,8 +1736,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   /// 把无效检测的分类计数渲染成一行短文本，例如 `score_out_of_range=8400`。
   ///
   /// 单独成方法而不是写成嵌套插值：嵌套引号极易出错，而这里又只是字符串拼接。
-  String _invalidReasonText() {
-    final m = _diagnostics?.invalidByReason ?? const <String, int>{};
+  String _invalidReasonText(Map<String, int> m) {
     if (m.isEmpty) return '(未分類)';
     return m.entries.map((e) => '${e.key}=${e.value}').join(' ');
   }
@@ -1973,6 +1916,11 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   // ------------------------------------------------------------- 控制面板
 
   Widget _controlPanel({VoidCallback? refresh}) {
+    final speechWarning =
+        _ttsError ??
+        (_ttsLanguage != null && !_speaker.isCantonese && !_screenReader
+            ? '目前使用 $_ttsLanguage，並非粵語'
+            : null);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(
@@ -2173,21 +2121,11 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
               ),
             ],
           ),
-          if (_ttsError != null)
+          if (speechWarning != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: AppText(
-                _ttsError!,
-                style: const TextStyle(color: AppColors.warning, fontSize: 12),
-              ),
-            )
-          else if (_ttsLanguage != null &&
-              !_speaker.isCantonese &&
-              !_screenReader)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: AppText(
-                '目前使用 $_ttsLanguage，並非粵語',
+                speechWarning,
                 style: const TextStyle(color: AppColors.warning, fontSize: 12),
               ),
             ),
