@@ -41,6 +41,41 @@ void main() {
     },
   );
 
+  test('reading order keeps columns, spanning headings and pages separate', () {
+    final result = readingSections([
+      line('下一頁', page: 2),
+      line('右一', x: .65),
+      line('左二', y: .20),
+      line('標題', y: .01, w: .80),
+      line('左一'),
+      line('  ', y: .05),
+    ]);
+    expect(result.uncertainOrder, isTrue);
+    expect(result.lines.map((line) => line.text), [
+      '左一',
+      '左二',
+      '右一',
+      '標題',
+      '下一頁',
+    ]);
+  });
+
+  test(
+    'directions keeps the first usable fallback when Chinese is uncertain',
+    () {
+      expect(
+        labelDirections([
+          line('Directions: open the lid'),
+          line('Ingredients: water', y: .14),
+          line('Directions: another container', y: .18),
+          line('使用方法：不確定字樣', y: .22, confidence: .3),
+          line('第 2 頁', page: 2),
+        ], uncertainOrder: false),
+        'open the lid',
+      );
+    },
+  );
+
   test('phone geometry pairs three-column dishes despite vertical boxes and covered glyphs', () {
     final fixture = jsonDecode(
       File('test/fixtures/menu/dense-menu.iphone-selected.json')
