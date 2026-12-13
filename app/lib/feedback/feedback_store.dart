@@ -1,22 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 
+import '../secure_id.dart';
 import '../serial_queue.dart';
 import '../route_memory/encrypted_route_store.dart';
 import '../route_memory/route_file_policy.dart';
 
 typedef FeedbackTransport = Future<bool> Function(FeedbackDraft draft);
 
-String feedbackId() {
-  final random = Random.secure();
-  return List.generate(
-    16,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
-}
+String feedbackId() => newSecureId();
 
 class FeedbackDraft {
   const FeedbackDraft(
