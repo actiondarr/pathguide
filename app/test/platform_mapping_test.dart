@@ -15,6 +15,37 @@ void main() {
   const codec = StandardMethodCodec();
   final binding = TestDefaultBinaryMessengerBinding.instance;
 
+  test(
+    'a rejected model cannot enable frames even with matching dimensions',
+    () async {
+      const channel = MethodChannel(kVisionChannel);
+      final messenger = binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'startPreview' => {'started': true},
+          'modelDir' => models.path,
+          'loadModel' => {
+            'loaded': false,
+            'classes': 10,
+            'inputSize': 640,
+            'error': 'rejected',
+          },
+          _ => null,
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final source = PlatformVision();
+      addTearDown(source.dispose);
+      final frames = source.frames;
+      final status = await source.initialize();
+      expect(source.frames, same(frames));
+      expect(status.ok, isFalse);
+      expect(status.error, 'rejected');
+      expect(source.isReady, isFalse);
+    },
+  );
+
   for (final phase in ['startPreview', 'modelDir', 'loadModel']) {
     test('disposal during $phase cannot load or enable an old model', () async {
       final entered = Completer<void>(), pending = Completer<Object?>();

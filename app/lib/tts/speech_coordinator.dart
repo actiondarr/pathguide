@@ -144,20 +144,15 @@ class SpeechCoordinator {
     final generation = ++_generation;
     _owner = channel;
     _changed();
+    bool stillCurrent() =>
+        !_suspended && generation == _generation && (isCurrent?.call() ?? true);
+
     Future<void>? utterance;
     try {
       await _serialize(() async {
-        if (_suspended ||
-            generation != _generation ||
-            !(isCurrent?.call() ?? true)) {
-          return;
-        }
+        if (!stillCurrent()) return;
         await output.stop();
-        if (_suspended ||
-            generation != _generation ||
-            !(isCurrent?.call() ?? true)) {
-          return;
-        }
+        if (!stillCurrent()) return;
         // Release the command lock while speech plays, allowing preemption.
         onSceneEvent?.call(SceneSpeechEvent.submitted);
         utterance = output.speak(text);

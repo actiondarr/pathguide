@@ -78,8 +78,6 @@ class PlatformVision implements VisionSource {
   @override
   final int rotationDegrees;
 
-  Stream<VisionFrame>? _frames;
-  bool _loaded = false;
   bool _ready = false;
   bool _disposed = false;
   Set<int> _acceptedClassIds = const <int>{};
@@ -143,7 +141,7 @@ class PlatformVision implements VisionSource {
 
   /// 检测结果流。只允许订阅一次。
   @override
-  Stream<VisionFrame> get frames => _frames ??= _events
+  late final Stream<VisionFrame> frames = _events
       .receiveBroadcastStream()
       .where((event) => _ready && event is Map)
       .map((event) => _parseFrame(event as Map));
@@ -155,13 +153,7 @@ class PlatformVision implements VisionSource {
     if (_disposed) return cancelled;
     _ready = false;
     _acceptedClassIds = const <int>{};
-    // 1) 订阅结果流（必须在相机启动前，否则会丢首帧）
-    _frames ??= _events
-        .receiveBroadcastStream()
-        .where((event) => _ready && event is Map)
-        .map((event) => _parseFrame(event as Map));
 
-    // 2) 请求权限并启动原生相机预览
     final started = await _startPreview();
     if (_disposed) return cancelled;
     if (!started) {
@@ -172,7 +164,7 @@ class PlatformVision implements VisionSource {
       );
     }
 
-    // 3) 读**模型清单**。清单与模型同源下发，里面写着「本地索引 -> 真实 id」。
+    // 读**模型清单**。清单与模型同源下发，里面写着「本地索引 -> 真实 id」。
     //
     //    为什么不能像以前那样在代码里写一个常量：模型将来要从服务器下发，
     //    服务端一旦换类别集而 App 不知道，就会把每个框标成别的类且不报错。
@@ -194,46 +186,31 @@ class PlatformVision implements VisionSource {
     // emit local indices (0/5) as legacy app IDs (entrance/railing).
     final ok = await _loadModel(manifest);
     if (_disposed) return cancelled;
-    final mapping = ok
-        ? resolveMapping(
-            modelClassCount: _modelClassCount,
-            declared: manifest.modelClassIds,
-          )
-        : null;
-    if (ok &&
-        (mapping == null ||
-            _modelClassCount != manifest.modelClassCount ||
-            _inputSize != manifest.inputSize)) {
+    if (!ok) {
+      return VisionSourceStatus(ok: false, message: '模型未加載', error: _loadError);
+    }
+    final mapping = resolveMapping(
+      modelClassCount: _modelClassCount,
+      declared: manifest.modelClassIds,
+    );
+    if (mapping == null ||
+        _modelClassCount != manifest.modelClassCount ||
+        _inputSize != manifest.inputSize) {
       return const VisionSourceStatus(
         ok: false,
         message: '模型與清單不符',
         error: '模型尺寸、類別數或映射不符，已停止輸出辨識結果。',
       );
     }
-    final mappingFinal = mapping;
-
-    if (!ok) {
-      return VisionSourceStatus(ok: false, message: '模型未加載', error: _loadError);
-    }
-    if (!started) {
-      // 模型好了但相机没起来：仍是失败，但要区分原因，
-      // 否则用户会以为是模型问题。
-      return VisionSourceStatus(
-        ok: false,
-        message: '相機未啟動',
-        error: _startError ?? '模型已加載，但原生相機未啟動：可能未授予權限，或被其他程序佔用',
-      );
-    }
-    _acceptedClassIds = mapping!.identity
-        ? Set<int>.from(List<int>.generate(_modelClassCount, (i) => i))
+    _acceptedClassIds = mapping.identity
+        ? {for (var i = 0; i < _modelClassCount; i++) i}
         : mapping.ids.toSet();
     _ready = true;
     return VisionSourceStatus(
       ok: true,
       message:
           '模型已加載（類別數 $_modelClassCount'
-          '，輸入 $_inputSize）'
-          '${mappingFinal != null ? "；${mappingFinal.describe()}" : ""}',
+          '，輸入 $_inputSize）；${mapping.describe()}',
     );
   }
 
@@ -345,7 +322,6 @@ class PlatformVision implements VisionSource {
         bundle: rootBundle,
       );
     } catch (e) {
-      _loaded = false;
       _loadError = '模型檔案核對或儲存失敗：${e.runtimeType}';
       return false;
     }
@@ -360,17 +336,15 @@ class PlatformVision implements VisionSource {
         },
       );
       if (_disposed) return false;
-      _loaded = reply?[VisionKeys.loaded] == true;
+      final loaded = reply?[VisionKeys.loaded] == true;
       _modelClassCount = parseVisionInt(reply?[VisionKeys.classes]) ?? 0;
       _inputSize = parseVisionInt(reply?[VisionKeys.inputSize]) ?? 0;
-      _loadError = _loaded ? null : (reply?['error'] as String? ?? '未知原因');
-      return _loaded;
+      _loadError = loaded ? null : (reply?['error'] as String? ?? '未知原因');
+      return loaded;
     } on PlatformException catch (e) {
-      _loaded = false;
       _loadError = '${e.code}: ${e.message}';
       return false;
     } on MissingPluginException {
-      _loaded = false;
       _loadError = '目前平台尚未實現視覺插件（iOS 待補，見環境文檔 §6.4）';
       return false;
     }
@@ -389,7 +363,6 @@ class PlatformVision implements VisionSource {
     } on MissingPluginException {
       // 同上。
     }
-    _loaded = false;
   }
 
   /// Borrow the active iOS camera; never acquires another camera lease.

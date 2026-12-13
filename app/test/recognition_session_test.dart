@@ -32,6 +32,37 @@ class Camera implements VisionSource {
 }
 
 void main() {
+  test('restart ignores late permission from the released camera', () async {
+    final first = Camera(), second = Camera();
+    final cameras = [first, second];
+    final session = RecognitionSession(
+      createSource: () => cameras.removeAt(0),
+      announcer: Announcer(speaker: NullSpeaker()),
+    );
+    final start = session.setRunning(true);
+    await Future<void>.delayed(Duration.zero);
+    final stop = session.setRunning(false);
+    final restart = session.setRunning(true);
+    expect(first.disposed, 1);
+    expect(session.source, isNull);
+    first.ready.complete(const VisionSourceStatus(ok: true, message: 'old'));
+    await start;
+    await stop;
+    await Future<void>.delayed(Duration.zero);
+    expect(session.source, same(second));
+    expect(session.ready, isFalse);
+    expect(first.events.hasListener, isFalse);
+    second.ready.complete(const VisionSourceStatus(ok: true, message: 'new'));
+    await restart;
+    expect(session.ready, isTrue);
+    expect(session.status, 'new');
+    session.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect([first.disposed, second.disposed], [1, 1]);
+    await first.events.close();
+    await second.events.close();
+  });
+
   testWidgets('delayed, duplicate and older frames cannot renew navigation', (
     tester,
   ) async {

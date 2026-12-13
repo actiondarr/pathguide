@@ -176,17 +176,16 @@ class LiveSceneController extends ChangeNotifier {
   List<SceneObservation> _previousObservations = const [];
   LiveSceneSignal? _deliveredEvidence;
   String? spokenRequestId;
-  SceneModeState get modeState => restricted
-      ? SceneModeState.restricted
-      : busy
-      ? SceneModeState.analysing
-      : speaking
-      ? SceneModeState.speaking
-      : automatic
-      ? (!stable || failure.isNotEmpty
-            ? SceneModeState.waiting
-            : SceneModeState.observing)
-      : SceneModeState.off;
+  SceneModeState get modeState {
+    if (restricted) return SceneModeState.restricted;
+    if (busy) return SceneModeState.analysing;
+    if (speaking) return SceneModeState.speaking;
+    if (!automatic) return SceneModeState.off;
+    return !stable || failure.isNotEmpty
+        ? SceneModeState.waiting
+        : SceneModeState.observing;
+  }
+
   bool _newDirection = false;
   void _withdrawDescription(String reason) {
     _speechExpiry?.cancel();
@@ -387,22 +386,21 @@ class LiveSceneController extends ChangeNotifier {
   void setAvailable(bool value, {bool preserveMode = false}) {
     if (_disposed) return;
     available = value;
-    if (value) preparationCode = null;
-    if (!value) {
+    if (value) {
+      preparationCode = null;
+    } else {
       if (!preserveMode) automatic = false;
       _latest = _stable = _baseline = null;
       if (!preserveMode) _clearContext();
       _stableSince = _received = null;
       _freshness?.cancel();
       invalidate(reason: '辨識暫停／來源停止');
-      status = restricted
-          ? sceneStopMessage(stopReason ?? _knownStopReason, serverLimits)
-          : '場景分析已暫停；繼續辨識後可手動啟動。';
-    } else {
-      status = restricted
-          ? sceneStopMessage(stopReason ?? _knownStopReason, serverLimits)
-          : '保持手機穩定，準備場景分析。';
     }
+    status = restricted
+        ? sceneStopMessage(stopReason ?? _knownStopReason, serverLimits)
+        : value
+        ? '保持手機穩定，準備場景分析。'
+        : '場景分析已暫停；繼續辨識後可手動啟動。';
     _notify();
   }
 
@@ -477,31 +475,29 @@ class LiveSceneController extends ChangeNotifier {
     _notify();
   }
 
+  void _invalidateSignal(String reason, String message) {
+    _stable = null;
+    _stableSince = null;
+    if (_speechProbe || (failure.isNotEmpty && !busy && text == null)) {
+      _notify();
+      return;
+    }
+    invalidate(reason: reason);
+    if (!restricted) status = message;
+    _setNotice('source-wait', '場景暫時未能更新，等候有效畫面。');
+    _notify();
+  }
+
   void observe(LiveSceneSignal? signal, {String? sourceIssue}) {
     if (_disposed || !available) return;
     if (signal == null ||
         (_latest != null && signal.sequence <= _latest!.sequence)) {
-      _stable = null;
-      _stableSince = null;
-      if (_speechProbe) {
-        _notify();
-        return;
-      }
-      if (failure.isNotEmpty && !busy && text == null) {
-        _notify();
-        return;
-      }
-      invalidate(reason: sourceIssue ?? '畫面／轉向訊號無效');
-      _setNotice('source-wait', '場景暫時未能更新，等候有效畫面。');
-      if (!restricted) {
-        status = switch (sourceIssue) {
-          'waiting-motion' => '正在等候手機轉向感測資料，未有取相或雲端請求。',
-          'motion-stale' => '手機轉向資料已過期，等候新資料後再分析。',
-          'motion-unavailable' => '手機暫未提供轉向感測，未有取相或雲端請求。',
-          _ => '未取得可靠的新畫面或轉向資訊，場景分析暫停。',
-        };
-      }
-      _notify();
+      _invalidateSignal(sourceIssue ?? '畫面／轉向訊號無效', switch (sourceIssue) {
+        'waiting-motion' => '正在等候手機轉向感測資料，未有取相或雲端請求。',
+        'motion-stale' => '手機轉向資料已過期，等候新資料後再分析。',
+        'motion-unavailable' => '手機暫未提供轉向感測，未有取相或雲端請求。',
+        _ => '未取得可靠的新畫面或轉向資訊，場景分析暫停。',
+      });
       return;
     }
     final now = _clock();
@@ -510,20 +506,7 @@ class LiveSceneController extends ChangeNotifier {
     _freshness?.cancel();
     _freshness = Timer(const Duration(seconds: 1), () {
       if (_disposed) return;
-      _stable = null;
-      _stableSince = null;
-      if (_speechProbe) {
-        _notify();
-        return;
-      }
-      if (failure.isNotEmpty && !busy && text == null) {
-        _notify();
-        return;
-      }
-      invalidate(reason: '畫面超過一秒未更新');
-      if (!restricted) status = '畫面已過期，場景描述已作廢。';
-      _setNotice('source-wait', '場景暫時未能更新，等候有效畫面。');
-      _notify();
+      _invalidateSignal('畫面超過一秒未更新', '畫面已過期，場景描述已作廢。');
     });
     // Hand tremor does not invalidate content. Fast panning or accumulated
     // scene/attitude change still fences old replies immediately.
@@ -728,9 +711,7 @@ class LiveSceneController extends ChangeNotifier {
               _deliveredEvidence!.angle(_latest!) >= 29.5;
       final duplicate = reply.mode == null
           ? _previousFullText == full
-          : facts.difference(previousFacts).isEmpty &&
-                previousFacts.difference(facts).isEmpty &&
-                !newDirection;
+          : !newDirection && setEquals(facts, previousFacts);
       if (!manual && mode == 'update' && duplicate) {
         phase = '持續觀察';
         status = '未有值得補充的新重點，略過重複播音。';
@@ -743,9 +724,7 @@ class LiveSceneController extends ChangeNotifier {
       _previousObservations = reply.observations;
       _deliveredEvidence = _latest;
       final newText = reply.mode == null && !manual && previousFullText != null
-          ? RegExp(r'[^。！？]+[。！？]')
-                .allMatches(full)
-                .map((m) => m[0]!)
+          ? _sentences(full)
                 .where((sentence) => !previousFullText.contains(sentence))
                 .join()
           : full;
@@ -862,11 +841,12 @@ class LiveSceneController extends ChangeNotifier {
   }
 }
 
+Iterable<String> _sentences(String text) =>
+    RegExp(r'[^。！？]+[。！？]').allMatches(text).map((m) => m[0]!);
+
 String _summarySentences(String text, int count) {
-  final sentences = RegExp(r'[^。！？]+[。！？]').allMatches(text);
-  return sentences.isEmpty
-      ? text
-      : sentences.take(count).map((m) => m[0]!).join();
+  final sentences = _sentences(text);
+  return sentences.isEmpty ? text : sentences.take(count).join();
 }
 
 String _details(String text, List<SceneObservation> observations) {

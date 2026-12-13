@@ -13,6 +13,7 @@ class RecognitionSession extends ChangeNotifier {
     required this.announcer,
     this.speakObjects,
   });
+  static const _unavailable = '辨識暫時不可用，請停止後重試。';
   final bool Function()? speakObjects;
   final VisionSource Function() createSource;
   final Announcer announcer;
@@ -31,19 +32,21 @@ class RecognitionSession extends ChangeNotifier {
   Future<void> _transition = Future<void>.value();
   Timer? _freshness;
 
+  bool _isCurrent(int generation) => !_disposed && generation == _generation;
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
 
   void _streamFailed(int generation) {
-    if (_disposed || generation != _generation) return;
+    if (!_isCurrent(generation)) return;
     // A terminal stream event invalidates pending initialization too.
     ++_generation;
     _freshness?.cancel();
     _initialized = false;
     _cancelSpeech();
     frame = null;
-    status = '辨識暫時不可用，請停止後重試。';
+    status = _unavailable;
     _notify();
   }
 
@@ -54,13 +57,19 @@ class RecognitionSession extends ChangeNotifier {
   void _armFreshness(int generation, Duration remaining) {
     _freshness?.cancel();
     _freshness = Timer(remaining, () {
-      if (_disposed || generation != _generation) return;
+      if (!_isCurrent(generation)) return;
       _expired = true;
       frame = null;
       _cancelSpeech();
       status = '結果已過期，正在重新取得。可停止後重試或返回。';
       _notify();
     });
+  }
+
+  Future<void>? _releaseSource() {
+    final old = source;
+    source = null;
+    return old?.dispose();
   }
 
   Future<void> setRunning(bool value) {
@@ -75,26 +84,20 @@ class RecognitionSession extends ChangeNotifier {
     status = value ? '正在準備辨識…' : '辨識已停止';
     _notify();
     // Stop reaches native immediately even while camera permission is pending.
-    final old = !value ? source : null;
-    if (!value) source = null;
-    final stopping = old?.dispose();
+    final stopping = value ? null : _releaseSource();
     _transition = _transition
         .then((_) async {
           await stopping;
           await _subscription?.cancel();
           _subscription = null;
-          final old = source;
-          source = null;
-          await old?.dispose();
-          if (_disposed || generation != _generation || !requested) return;
+          await _releaseSource();
+          if (!_isCurrent(generation) || !requested) return;
           final next = createSource();
           source = next;
           final freshness = FrameFreshness();
           _subscription = next.frames.listen(
             (value) {
-              if (_disposed || generation != _generation || !_initialized) {
-                return;
-              }
+              if (!_isCurrent(generation) || !_initialized) return;
               final remaining = freshness.accept(value, DateTime.now());
               if (remaining == null) return;
               _expired = false;
@@ -112,22 +115,22 @@ class RecognitionSession extends ChangeNotifier {
           );
           try {
             final result = await next.initialize();
-            if (_disposed || generation != _generation) return;
+            if (!_isCurrent(generation)) return;
             _initialized = result.ok;
             status = result.message;
             announcer.reset();
             announcer.enabled = ready;
             if (ready) _armFreshness(generation, FrameFreshness.lifetime);
           } catch (_) {
-            if (_disposed || generation != _generation) return;
-            status = '辨識暫時不可用，請停止後重試。';
+            if (!_isCurrent(generation)) return;
+            status = _unavailable;
           }
           _notify();
         })
         .catchError((Object _) {
-          if (_disposed || generation != _generation) return;
+          if (!_isCurrent(generation)) return;
           _initialized = false;
-          status = '辨識暫時不可用，請停止後重試。';
+          status = _unavailable;
           _notify();
         });
     return _transition;
