@@ -26,6 +26,7 @@ void main() {
   final speechCalls = <MethodCall>[];
   var failSpeechSetup = false;
   var denyCamera = false;
+  final diagnostics = <String, Object>{};
   var scenePreparationFailures = 0;
   var sceneObservationEnabled = false;
   Completer<Object?>? pendingCamera;
@@ -36,6 +37,7 @@ void main() {
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     visionCalls.clear();
+    diagnostics.clear();
     loadedModels.clear();
     speechCalls.clear();
     failSpeechSetup = false;
@@ -121,6 +123,7 @@ void main() {
             'inputSize': 640,
           },
           'status' => <String, Object>{
+            ...diagnostics,
             'ready': true,
             'sceneObservationEnabled': sceneObservationEnabled,
           },
@@ -913,6 +916,34 @@ void main() {
     ]);
     await close(tester);
   });
+
+  testWidgets(
+    'developer details show camera counters without restarting preview',
+    (tester) async {
+      diagnostics.addAll({
+        'analyzedFrames': 27,
+        'analyzeErrors': 2,
+        'invalidDetections': 3,
+        'invalidByReason': {'score': 2, 'box': 1},
+        'invalidSample': 'example',
+      });
+      await start(tester);
+      await tester.pump(const Duration(milliseconds: 550));
+      await openControls(tester);
+      expect(find.textContaining('分析幀'), findsNothing);
+      await tester.ensureVisible(find.text('技術資料'));
+      await tester.tap(find.text('技術資料'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('分析幀   27'), findsOneWidget);
+      expect(find.text('分析錯誤 2'), findsOneWidget);
+      expect(find.textContaining('score=2 box=1'), findsOneWidget);
+      expect(
+        visionCalls.where((method) => method == 'startPreview'),
+        hasLength(1),
+      );
+      await close(tester);
+    },
+  );
 
   testWidgets('technical diagnostics stay collapsed until requested', (
     tester,
