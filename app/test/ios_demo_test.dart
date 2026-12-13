@@ -1218,6 +1218,53 @@ void main() {
   });
 
   testWidgets(
+    'camera replay uses the current threshold and clears on restart',
+    (tester) async {
+      final settings = AppSettings.memory();
+      await settings.setSpeakThreshold(.6);
+      await settings.setFeedbackEnabled(true);
+      await start(tester, settings: settings);
+      ServicesBinding.instance.channelBuffers.push(
+        'hk.pathguide/vision/frame',
+        const StandardMethodCodec().encodeSuccessEnvelope({
+          'detections': [
+            {'id': 7, 'score': .85, 'cx': .5, 'cy': .5, 'w': .2, 'h': .2},
+          ],
+          'frameWidth': 1280,
+          'frameHeight': 720,
+        }),
+        (_) {},
+      );
+      await flushAsync(tester);
+      expect(find.textContaining('垃圾桶'), findsWidgets);
+      Future<void> replay(String expected) async {
+        await openControls(tester);
+        speechCalls.clear();
+        await tester.tap(find.text('重播目前結果'));
+        await flushAsync(tester);
+        expect(
+          speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+          expected,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await settings.setSpeakThreshold(.95);
+      await replay('暫未辨識到支援的物件');
+      expect(painter(tester).mapped, hasLength(1));
+      await tester.tap(find.text('暫停辨識'));
+      await flushAsync(tester);
+      await settings.setSpeakThreshold(.6);
+      await tester.tap(find.text('繼續辨識'));
+      await flushAsync(tester);
+      expect(painter(tester).mapped, isEmpty);
+      await replay('暫時未有最新結果，請保持手機穩定再試。');
+      expect(visionCalls.where((c) => c == 'startPreview'), hasLength(2));
+      await close(tester);
+    },
+  );
+
+  testWidgets(
     'silent camera withdraws old boxes and replay never reads the old object',
     (tester) async {
       await start(tester);

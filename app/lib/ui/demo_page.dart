@@ -91,15 +91,12 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   bool get _sceneFeature =>
       _isIOS && const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED');
 
+  bool get _recognizing => _active && _requestedRunning && _sourceReady;
+  bool get _canObserve => _recognizing && !_controlsOpen;
+
   Future<Uint8List?> _captureScene() async {
     final source = _source;
-    if (!_active ||
-        !_sourceReady ||
-        !_requestedRunning ||
-        _controlsOpen ||
-        source is! PlatformVision) {
-      return null;
-    }
+    if (!_canObserve || source is! PlatformVision) return null;
     final bytes = await source.captureSceneFrame();
     return identical(source, _source) &&
             _active &&
@@ -174,14 +171,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
   bool _preparingScene = false;
   Future<void> _prepareScene({bool retry = false}) async {
-    if (_preparingScene ||
-        !_sceneFeature ||
-        !_active ||
-        !_requestedRunning ||
-        !_sourceReady ||
-        _controlsOpen) {
-      return;
-    }
+    if (_preparingScene || !_sceneFeature || !_canObserve) return;
     final source = _source, generation = _sourceGeneration;
     if (source is! PlatformVision) return;
     _scenePreparationRetry?.cancel();
@@ -265,13 +255,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       ),
     );
     _controlsOpen = false;
-    if (!mounted ||
-        !_active ||
-        !_requestedRunning ||
-        !_sourceReady ||
-        accepted != true) {
-      return;
-    }
+    if (!mounted || !_recognizing || accepted != true) return;
     _scene.setAutomatic(true);
   }
 
@@ -293,12 +277,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     _photos = PhotoScope.maybeOf(context);
     _photoTimer ??= Timer.periodic(const Duration(seconds: 30), (_) async {
       final photos = _photos;
-      if (photos == null ||
-          !_active ||
-          !_sourceReady ||
-          !_requestedRunning ||
-          _controlsOpen ||
-          _mode != SourceMode.camera) {
+      if (photos == null || !_canObserve || _mode != SourceMode.camera) {
         return;
       }
       _photoTick++;
@@ -312,12 +291,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   }
 
   Future<void> _capturePhoto(String trigger) async {
-    if (!_sourceReady ||
-        !_requestedRunning ||
-        _mode != SourceMode.camera ||
-        !_active) {
-      return;
-    }
+    // Manual capture is available from the open controls sheet.
+    if (!_recognizing || _mode != SourceMode.camera) return;
     final source = _source;
     final key = source is PlatformVision ? source.modelManifestKey : null;
     if (key == null) return;
@@ -511,9 +486,16 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     await _switchSource(_mode);
   }
 
+  void _resetSourceResults() {
+    _sourceReady = false;
+    _detections = const [];
+    _lastResultAt = null;
+    _diagnostics = null;
+  }
+
   void _pauseRecognition({bool interrupted = false}) {
     _resultExpiry?.cancel();
-    if (!interrupted) _resumeAfterInterruption = false;
+    _resumeAfterInterruption = interrupted;
     _initializing = false;
     _pendingStatusAnnouncement = null;
     _releaseForegroundWait();
@@ -522,10 +504,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     _stopSpeech();
     _diagTimer?.cancel();
     setState(() {
-      _sourceReady = false;
-      _detections = const <Detection>[];
-      _lastResultAt = null;
-      _diagnostics = null;
+      _resetSourceResults();
       _status = '辨識已暫停';
       _statusError = null;
       _readback = '已暫停辨識及播報';
@@ -533,6 +512,12 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     final stopping = _stopVision();
     _transition = _transition.then((_) => stopping);
   }
+
+  String _summarize(List<Detection> detections) => resultSummary(
+    detections,
+    minScore: widget.settings.speakThreshold,
+    simulated: _mode == SourceMode.mock,
+  );
 
   Future<void> _readCurrentResult() async {
     if (!_sourceReady || !_active || _controlsOpen || _reading) return;
@@ -545,13 +530,9 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       final time = _lastResultAt;
       final text =
           time == null ||
-              DateTime.now().difference(time) > const Duration(seconds: 3)
+              DateTime.now().difference(time) > FrameFreshness.lifetime
           ? '暫時未有最新結果，請保持手機穩定再試。'
-          : resultSummary(
-              _detections,
-              minScore: widget.settings.speakThreshold,
-              simulated: _mode == SourceMode.mock,
-            );
+          : _summarize(_detections);
       setState(() => _readback = text);
       await _voice.channel(SpeechChannel.environment).speak(text);
     } catch (error) {
@@ -662,12 +643,9 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       final source = _makeSource(mode);
       _source = source;
       setState(() {
-        _detections = const <Detection>[];
-        _diagnostics = null;
-        _lastResultAt = null;
+        _resetSourceResults();
         _status = '正在初始化（${source.displayName}）…';
         _statusError = null;
-        _sourceReady = false;
       });
       void streamFailed(Object error) {
         if (!_isCurrent(generation)) return;
@@ -806,11 +784,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       return;
     }
     if (_pendingStatusAnnouncement == null ||
-        !_sourceReady ||
+        !_canObserve ||
         !_canSpeak ||
-        !_active ||
-        !_requestedRunning ||
-        _controlsOpen ||
         _reading) {
       return;
     }
@@ -864,7 +839,6 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       return;
     }
     if (_requestedRunning) {
-      _resumeAfterInterruption = true;
       _pauseRecognition(interrupted: true);
     }
   }
@@ -930,24 +904,20 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   }
 
   void _onFrame(VisionFrame frame) {
-    if (!mounted || !_active || !_requestedRunning || !_sourceReady) return;
+    if (!mounted || !_recognizing) return;
     final now = DateTime.now();
     final remaining = _freshness.accept(frame, now);
     if (remaining == null) return;
     final dt = now.difference(_lastFrameAt).inMicroseconds;
     _lastFrameAt = now;
+    late final summary = _summarize(frame.detections);
     if (widget.settings.feedbackEnabled &&
         _mode == SourceMode.camera &&
         (_lastFeedbackFrame == null ||
             now.difference(_lastFeedbackFrame!) >=
                 const Duration(seconds: 1))) {
       _lastFeedbackFrame = now;
-      _feedback.event('detection', {
-        'summary': resultSummary(
-          frame.detections,
-          minScore: widget.settings.speakThreshold,
-        ),
-      });
+      _feedback.event('detection', {'summary': summary});
     }
 
     // **不再按阈值过滤**：阈值已在来源内部生效（原生侧丢弃低分框，
@@ -987,11 +957,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
     setState(() {
       _detections = frame.detections;
-      _readback = resultSummary(
-        frame.detections,
-        minScore: widget.settings.speakThreshold,
-        simulated: _mode == SourceMode.mock,
-      );
+      _readback = summary;
       _inferenceMs = frame.inferenceMs;
       if (dt > 0) {
         // 指数平滑：瞬时值抖动太大，看不出真实帧率。
