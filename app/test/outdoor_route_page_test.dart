@@ -54,6 +54,17 @@ class RecordingSpeaker extends NullSpeaker {
   Future<void> speak(String text) async => spoken.add(text);
 }
 
+class DelayedStopSpeaker extends RecordingSpeaker {
+  final release = Completer<void>();
+  int stops = 0;
+
+  @override
+  Future<void> stop() {
+    stops++;
+    return release.future;
+  }
+}
+
 class TestStore implements OutdoorRouteStore {
   int writes = 0;
   RouteSnapshot? snapshot;
@@ -131,6 +142,33 @@ List<Map> captureRecordingMap() {
 }
 
 void main() {
+  testWidgets('a new GPS fix supersedes waiting speech during a slow stop', (
+    t,
+  ) async {
+    final location = TestLocation(), speech = DelayedStopSpeaker();
+    addTearDown(location.events.close);
+    await t.pumpWidget(
+      MaterialApp(
+        home: OutdoorRecordingPage(
+          settings: AppSettings.memory(),
+          location: location,
+          speaker: speech,
+          clock: () => elapsed(0),
+          wallClock: () => at(0),
+        ),
+      ),
+    );
+    await t.pump();
+    expect(speech.stops, 1);
+    location.events.add(fix(0, 0, 0));
+    await t.pump();
+    expect(speech.stops, 2);
+    expect(speech.spoken, isEmpty);
+    speech.release.complete();
+    await t.pump();
+    expect(speech.spoken.single, startsWith('GPS 定位已確認，錄製中。'));
+  });
+
   testWidgets(
     'iPhone navigation opens separate outdoor tools and the mall library',
     (t) async {

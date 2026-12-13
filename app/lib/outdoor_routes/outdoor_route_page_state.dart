@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../ui/screen_reader.dart';
 import '../navigation/navigation_models.dart';
 import '../navigation/navigation_services.dart';
 import '../navigation/platform_navigation.dart';
+import '../navigation/route_speech.dart';
 import '../settings/app_settings.dart';
 import '../tts/announcer.dart';
 import '../tts/flutter_tts_speaker.dart';
@@ -31,13 +31,16 @@ abstract class OutdoorRoutePage extends StatefulWidget {
 
 abstract class OutdoorRoutePageState<T extends OutdoorRoutePage>
     extends State<T>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, RouteSpeech<T> {
   AppSettings get settings => widget.settings;
 
   late final _location =
       widget.location ??
       NativeNavigationServices(MapProvider.apple, recordedTrack: true);
-  late final _speaker =
+  @override
+  bool get speechAllowed => foreground;
+  @override
+  late final Speaker routeSpeaker =
       widget.speaker ??
       FlutterTtsSpeaker(
         onPlaybackEvent: onSpeechPlayback,
@@ -56,13 +59,11 @@ abstract class OutdoorRoutePageState<T extends OutdoorRoutePage>
   bool _closing = false;
   DateTime? _captureStartedAt;
   int _locationEpoch = 0;
-  int _speechEpoch = 0;
   late final Timer _heartbeat;
   Future<void> _locationQueue = Future.value();
   StreamSubscription<LocationFix>? _updates;
 
   void onSpeechPlayback(TtsPlaybackEvent event) {}
-  void onSpeechSubmitted(String message, {required bool voiceOver}) {}
   void onFix(LocationFix fix);
   void onLocationError(bool permission);
   void onPulse();
@@ -163,35 +164,6 @@ abstract class OutdoorRoutePageState<T extends OutdoorRoutePage>
     } finally {
       await _updates?.cancel();
       _updates = null;
-    }
-  }
-
-  Future<void> stopSpeech() async {
-    ++_speechEpoch;
-    await _speaker.stop();
-  }
-
-  Future<void> say(String message, {bool Function()? isCurrent}) async {
-    if (!mounted || !foreground || isCurrent?.call() == false) return;
-    final ticket = ++_speechEpoch;
-    try {
-      if (MediaQuery.accessibleNavigationOf(context)) {
-        if (MediaQuery.supportsAnnounceOf(context)) {
-          onSpeechSubmitted(message, voiceOver: true);
-          await context.announceToScreenReader(message);
-        }
-        return;
-      }
-      await _speaker.stop();
-      if (mounted &&
-          foreground &&
-          ticket == _speechEpoch &&
-          isCurrent?.call() != false) {
-        onSpeechSubmitted(message, voiceOver: false);
-        await _speaker.speak(message);
-      }
-    } catch (_) {
-      // The current status remains accessible in the page.
     }
   }
 
