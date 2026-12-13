@@ -10,9 +10,11 @@ import 'dart:ui' show Size;
 import 'package:flutter/services.dart';
 
 import 'detection.dart';
+import '../scene/live_scene_signal.dart';
 import 'platform_contract.dart';
 import 'model_class_map.dart';
 import 'model_manifest.dart';
+import 'model_cache.dart';
 import 'vision_source.dart';
 
 /// 模型在 **Flutter AssetBundle** 中的 key，与 pubspec.yaml 里声明的一致。
@@ -29,6 +31,8 @@ const String defaultModelAssetKey = 'assets/models/detector.tflite';
 
 /// 模型清单的资源 key。清单与模型**一起**下发，缺一不可。
 const String defaultModelManifestKey = 'assets/models/detector.json';
+const String legacyModelAssetKey = 'assets/models/detector-hk9.tflite';
+const String legacyModelManifestKey = 'assets/models/detector-hk9.json';
 
 /// 平台原生视觉能力（Android CameraX + LiteRT）。
 ///
@@ -50,12 +54,21 @@ class PlatformVision implements VisionSource {
   PlatformVision({
     MethodChannel? method,
     EventChannel? events,
+    EventChannel? sceneEvents,
     this.rotationDegrees = 90,
+    this.modelAssetKey = defaultModelAssetKey,
+    this.modelManifestKey = defaultModelManifestKey,
   }) : _method = method ?? const MethodChannel(kVisionChannel),
-       _events = events ?? const EventChannel(kFrameChannel);
+       _events = events ?? const EventChannel(kFrameChannel),
+       _sceneEvents = sceneEvents ?? const EventChannel(kSceneChannel);
 
   final MethodChannel _method;
   final EventChannel _events;
+  final EventChannel _sceneEvents;
+  int? _sceneEpoch;
+  Stream<LiveSceneUpdate>? _sceneUpdates;
+  final String modelAssetKey;
+  final String modelManifestKey;
 
   /// 把原始帧转正所需的顺时针角度。
   ///
@@ -65,9 +78,8 @@ class PlatformVision implements VisionSource {
   @override
   final int rotationDegrees;
 
-  Stream<VisionFrame>? _frames;
-  bool _loaded = false;
   bool _ready = false;
+  bool _disposed = false;
   Set<int> _acceptedClassIds = const <int>{};
   String? _loadError;
   int _inputSize = 0;
@@ -129,7 +141,7 @@ class PlatformVision implements VisionSource {
 
   /// 检测结果流。只允许订阅一次。
   @override
-  Stream<VisionFrame> get frames => _frames ??= _events
+  late final Stream<VisionFrame> frames = _events
       .receiveBroadcastStream()
       .where((event) => _ready && event is Map)
       .map((event) => _parseFrame(event as Map));
@@ -137,24 +149,28 @@ class PlatformVision implements VisionSource {
   /// 启动预览、请求权限、加载模型。返回可展示的结果，**不抛异常**。
   @override
   Future<VisionSourceStatus> initialize() async {
+    const cancelled = VisionSourceStatus(ok: false, message: '辨識已取消，請重新開始');
+    if (_disposed) return cancelled;
     _ready = false;
     _acceptedClassIds = const <int>{};
-    // 1) 订阅结果流（必须在相机启动前，否则会丢首帧）
-    _frames ??= _events
-        .receiveBroadcastStream()
-        .where((event) => _ready && event is Map)
-        .map((event) => _parseFrame(event as Map));
 
-    // 2) 请求权限并启动原生相机预览
     final started = await _startPreview();
+    if (_disposed) return cancelled;
+    if (!started) {
+      return VisionSourceStatus(
+        ok: false,
+        message: '相機未啟動',
+        error: _startError ?? '請檢查相機權限或其他程式是否正在使用相機。',
+      );
+    }
 
-    // 3) 读**模型清单**。清单与模型同源下发，里面写着「本地索引 -> 真实 id」。
+    // 读**模型清单**。清单与模型同源下发，里面写着「本地索引 -> 真实 id」。
     //
     //    为什么不能像以前那样在代码里写一个常量：模型将来要从服务器下发，
     //    服务端一旦换类别集而 App 不知道，就会把每个框标成别的类且不报错。
     //    所以这份信息必须跟着模型走，App 只负责校验，不猜。
     final parsed = parseModelManifest(
-      await rootBundle.loadString(defaultModelManifestKey),
+      await rootBundle.loadString(modelManifestKey),
     );
     if (!parsed.ok) {
       return VisionSourceStatus(
@@ -164,48 +180,37 @@ class PlatformVision implements VisionSource {
       );
     }
     final manifest = parsed.manifest!;
+    if (_disposed) return cancelled;
 
     // Load once with the declared mapping. An unmapped warm-up interpreter can
     // emit local indices (0/5) as legacy app IDs (entrance/railing).
-    final ok = await _loadModel(manifest.modelClassIds);
-    final mapping = ok
-        ? resolveMapping(
-            modelClassCount: _modelClassCount,
-            declared: manifest.modelClassIds,
-          )
-        : null;
-    if (ok &&
-        (mapping == null || _modelClassCount != manifest.modelClassCount)) {
-      return const VisionSourceStatus(
-        ok: false,
-        message: '模型與清單不符',
-        error: '模型類別數或映射不符，已停止輸出辨識結果。',
-      );
-    }
-    final mappingFinal = mapping;
-
+    final ok = await _loadModel(manifest);
+    if (_disposed) return cancelled;
     if (!ok) {
       return VisionSourceStatus(ok: false, message: '模型未加載', error: _loadError);
     }
-    if (!started) {
-      // 模型好了但相机没起来：仍是失败，但要区分原因，
-      // 否则用户会以为是模型问题。
-      return VisionSourceStatus(
+    final mapping = resolveMapping(
+      modelClassCount: _modelClassCount,
+      declared: manifest.modelClassIds,
+    );
+    if (mapping == null ||
+        _modelClassCount != manifest.modelClassCount ||
+        _inputSize != manifest.inputSize) {
+      return const VisionSourceStatus(
         ok: false,
-        message: '相機未啟動',
-        error: _startError ?? '模型已加載，但原生相機未啟動：可能未授予權限，或被其他程序佔用',
+        message: '模型與清單不符',
+        error: '模型尺寸、類別數或映射不符，已停止輸出辨識結果。',
       );
     }
-    _acceptedClassIds = mapping!.identity
-        ? Set<int>.from(List<int>.generate(_modelClassCount, (i) => i))
+    _acceptedClassIds = mapping.identity
+        ? {for (var i = 0; i < _modelClassCount; i++) i}
         : mapping.ids.toSet();
     _ready = true;
     return VisionSourceStatus(
       ok: true,
       message:
           '模型已加載（類別數 $_modelClassCount'
-          '，輸入 $_inputSize）'
-          '${mappingFinal != null ? "；${mappingFinal.describe()}" : ""}',
+          '，輸入 $_inputSize）；${mapping.describe()}',
     );
   }
 
@@ -248,27 +253,27 @@ class PlatformVision implements VisionSource {
       return VisionDiagnostics(
         modelReady: r[VisionKeys.ready] == true,
         modelPath: r[VisionKeys.modelPath] as String?,
-        inputSize: _asInt(r[VisionKeys.inputSize]) ?? 0,
-        modelClassCount: _asInt(r[VisionKeys.classes]) ?? 0,
-        analyzedFrames: _asInt(r['analyzedFrames']) ?? 0,
-        analyzeErrors: _asInt(r['analyzeErrors']) ?? 0,
+        inputSize: parseVisionInt(r[VisionKeys.inputSize]) ?? 0,
+        modelClassCount: parseVisionInt(r[VisionKeys.classes]) ?? 0,
+        analyzedFrames: parseVisionInt(r['analyzedFrames']) ?? 0,
+        analyzeErrors: parseVisionInt(r['analyzeErrors']) ?? 0,
         skippedReason: (r['skippedReason'] as String?) ?? '',
         analyzeError: (r['analyzeError'] as String?) ?? '',
-        frameWidth: _asInt(r['frameWidth']) ?? 0,
-        frameHeight: _asInt(r['frameHeight']) ?? 0,
+        frameWidth: parseVisionInt(r['frameWidth']) ?? 0,
+        frameHeight: parseVisionInt(r['frameHeight']) ?? 0,
         frameFormat: (r['frameFormat'] as String?) ?? '',
-        frameMaxScore: _asDouble(r['frameMaxScore']) ?? 0,
-        frameMinScore: _asDouble(r['frameMinScore']) ?? 0,
-        detectionCount: _asInt(r['detectionCount']) ?? 0,
-        invalidDetections: _asInt(r['invalidDetections']) ?? 0,
+        frameMaxScore: parseVisionDouble(r['frameMaxScore']) ?? 0,
+        frameMinScore: parseVisionDouble(r['frameMinScore']) ?? 0,
+        detectionCount: parseVisionInt(r['detectionCount']) ?? 0,
+        invalidDetections: parseVisionInt(r['invalidDetections']) ?? 0,
         invalidSample: (r['invalidSample'] as String?) ?? '',
         invalidByReason: _asIntMap(r['invalidByReason']),
         inputStats: (r['inputStats'] as String?) ?? '',
         outputStats: (r['outputStats'] as String?) ?? '',
         decodeStats: (r['decodeStats'] as String?) ?? '',
         bufferState: (r['bufferState'] as String?) ?? '',
-        anchors: _asInt(r['anchors']) ?? 0,
-        channels: _asInt(r['channels']) ?? 0,
+        anchors: parseVisionInt(r['anchors']) ?? 0,
+        channels: parseVisionInt(r['channels']) ?? 0,
         transposed: r['transposed'] == true,
       );
     } on PlatformException {
@@ -300,23 +305,28 @@ class PlatformVision implements VisionSource {
   /// 列有该 key），所以改为：**Dart 用 rootBundle 读出字节 -> 写入应用私有
   /// 目录 -> 原生读文件**，彻底绕开 AssetManager 的路径歧义。
   ///
-  /// 代价：启动时多一次写盘。用「已存在且大小一致就跳过」避免重复写。
-  Future<bool> _loadModel(List<int> classIds) async {
+  /// Only a validated model may be paired with the manifest class IDs.
+  Future<bool> _loadModel(ModelManifest manifest) async {
+    final classIds = manifest.modelClassIds;
     _classIds = classIds;
-
-    // 非空类型：_materializeModelToDisk 失败时抛异常，不返回 null。
-    // 之前写成 `String?` 并在下面判 `filePath == null`，那条分支永远是死代码
-    // （分析器直接报了 unnecessary_null_comparison + dead_code）。
-    // 用非空类型把这个不可能状态从类型上排除掉。
     final String filePath;
     try {
-      filePath = await _materializeModelToDisk(defaultModelAssetKey);
+      final dir = await _method.invokeMethod<String>(VisionMethods.modelDir);
+      if (dir == null || dir.isEmpty || _disposed) {
+        throw StateError('Model directory unavailable');
+      }
+      filePath = await prepareVisionModel(
+        directory: dir,
+        assetKey: modelAssetKey,
+        manifest: manifest,
+        bundle: rootBundle,
+      );
     } catch (e) {
-      _loaded = false;
-      _loadError = '把模型寫入應用目錄失敗：${e.runtimeType}: $e';
+      _loadError = '模型檔案核對或儲存失敗：${e.runtimeType}';
       return false;
     }
 
+    if (_disposed) return false;
     try {
       final reply = await _method.invokeMethod<Map<Object?, Object?>>(
         VisionMethods.loadModel,
@@ -325,56 +335,26 @@ class PlatformVision implements VisionSource {
           VisionKeys.classIds: classIds,
         },
       );
-      _loaded = reply?[VisionKeys.loaded] == true;
-      _modelClassCount = _asInt(reply?[VisionKeys.classes]) ?? 0;
-      _inputSize = _asInt(reply?[VisionKeys.inputSize]) ?? 0;
-      _loadError = _loaded ? null : (reply?['error'] as String? ?? '未知原因');
-      return _loaded;
+      if (_disposed) return false;
+      final loaded = reply?[VisionKeys.loaded] == true;
+      _modelClassCount = parseVisionInt(reply?[VisionKeys.classes]) ?? 0;
+      _inputSize = parseVisionInt(reply?[VisionKeys.inputSize]) ?? 0;
+      _loadError = loaded ? null : (reply?['error'] as String? ?? '未知原因');
+      return loaded;
     } on PlatformException catch (e) {
-      _loaded = false;
       _loadError = '${e.code}: ${e.message}';
       return false;
     } on MissingPluginException {
-      _loaded = false;
       _loadError = '目前平台尚未實現視覺插件（iOS 待補，見環境文檔 §6.4）';
       return false;
     }
   }
 
-  Future<String> _materializeModelToDisk(String assetKey) async {
-    final dir = await _method.invokeMethod<String>(VisionMethods.modelDir);
-    if (dir == null || dir.isEmpty) {
-      throw StateError('原生未返回可寫的模型目錄');
-    }
-    final data = await rootBundle.load(assetKey);
-    final bytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
-
-    final target = '$dir/detector.tflite';
-    // 已存在且大小一致就跳过写盘：模型约 10 MB，每次启动都写没必要。
-    //
-    // 注意类型：原生返回 kotlin Long，平台通道映射成 Dart int。
-    // 泛型若写死 <int> 而原生返回别的整数类型，会**静默得到 null**，
-    // 于是每次启动都重写——所以要显式处理 null 并把类型放宽。
-    final Object? existingRaw = await _method.invokeMethod<Object?>(
-      VisionMethods.fileSize,
-      <String, Object>{VisionKeys.path: target},
-    );
-    final existing = existingRaw is num ? existingRaw.toInt() : -1;
-    if (existing == bytes.length) {
-      return target;
-    }
-    await _method.invokeMethod<void>(VisionMethods.writeFile, <String, Object>{
-      VisionKeys.path: target,
-      VisionKeys.bytes: bytes,
-    });
-    return target;
-  }
-
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _sceneEpoch = null;
     _ready = false;
     try {
       await _method.invokeMethod<void>(VisionMethods.release);
@@ -383,23 +363,55 @@ class PlatformVision implements VisionSource {
     } on MissingPluginException {
       // 同上。
     }
-    _loaded = false;
+  }
+
+  /// Borrow the active iOS camera; never acquires another camera lease.
+  Future<void> setSceneObservation(bool enabled) async {
+    if (_disposed || !_ready) throw PlatformException(code: 'not_ready');
+    final state = await _method
+        .invokeMapMethod<String, dynamic>(VisionMethods.setSceneObservation, {
+          'enabled': enabled,
+        })
+        .timeout(const Duration(seconds: 3));
+    if (_disposed || state?['enabled'] != enabled || state?['epoch'] is! int) {
+      throw PlatformException(code: 'scene_not_connected');
+    }
+    _sceneEpoch = enabled ? state!['epoch'] as int : null;
+  }
+
+  Stream<LiveSceneUpdate> get sceneUpdates => _sceneUpdates ??= _sceneEvents
+      .receiveBroadcastStream()
+      .where(
+        (event) =>
+            !_disposed &&
+            _sceneEpoch != null &&
+            event is Map &&
+            event['epoch'] == _sceneEpoch,
+      )
+      .map((event) => LiveSceneUpdate.parse(event as Map));
+
+  Future<Uint8List?> captureSceneFrame() async {
+    if (_disposed || !_ready) return null;
+    return _method.invokeMethod<Uint8List>(VisionMethods.captureSceneFrame);
   }
 
   VisionFrame _parseFrame(Map<Object?, Object?> raw) {
-    final w = _asInt(raw[VisionKeys.frameWidth]) ?? 0;
-    final h = _asInt(raw[VisionKeys.frameHeight]) ?? 0;
+    final w = parseVisionInt(raw[VisionKeys.frameWidth]) ?? 0;
+    final h = parseVisionInt(raw[VisionKeys.frameHeight]) ?? 0;
     if (w > 0 && h > 0) {
       _rawFrameWidth = w;
       _rawFrameHeight = h;
     }
+    final observed = raw['observedAtMs'];
     return VisionFrame(
-      detections: _parseDetections(raw[VisionKeys.detections])
-          .where((d) => _acceptedClassIds.contains(d.id))
-          .toList(growable: false),
-      inferenceMs: _asDouble(raw[VisionKeys.inferenceMs]) ?? 0,
+      observedAtMs: raw.containsKey('observedAtMs')
+          ? (observed is int ? observed : 0)
+          : null,
+      detections: _parseDetections(raw[VisionKeys.detections]),
+      inferenceMs: parseVisionDouble(raw[VisionKeys.inferenceMs]) ?? 0,
       frameWidth: w,
       frameHeight: h,
+      sceneSignal: LiveSceneSignal.parse(raw[VisionKeys.sceneSignal]),
     );
   }
 
@@ -409,25 +421,13 @@ class PlatformVision implements VisionSource {
   /// 这里**不再按阈值过滤**——阈值已在原生侧生效（低分框不过通道）。
   /// 两处各过滤一次时，不一致的表现是「滑动条不生效」或「框数对不上」，
   /// 且不报错。过滤只保留一处。
-  static List<Detection> _parseDetections(Object? raw) {
-    if (raw is! List) return const [];
+  List<Detection> _parseDetections(Object? raw) {
+    if (raw is! List) return List<Detection>.empty();
     return raw
         .map(Detection.fromMap)
         .whereType<Detection>()
-        .where((d) => !d.isDegenerate)
+        .where((d) => !d.isDegenerate && _acceptedClassIds.contains(d.id))
         .toList(growable: false);
-  }
-
-  static int? _asInt(Object? v) {
-    if (v is int) return v;
-    if (v is double && v.isFinite) return v.round();
-    return null;
-  }
-
-  static double? _asDouble(Object? v) {
-    if (v is double) return v;
-    if (v is int) return v.toDouble();
-    return null;
   }
 
   /// 把原生回传的 `Map<Object?, Object?>` 转成 `Map<String, int>`，逐项防御式解析。
@@ -436,7 +436,7 @@ class PlatformVision implements VisionSource {
     final out = <String, int>{};
     raw.forEach((k, v) {
       if (k is! String) return;
-      final n = _asInt(v);
+      final n = parseVisionInt(v);
       if (n != null) out[k] = n;
     });
     return out;
