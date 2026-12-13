@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +11,7 @@ import 'route_landmark_client.dart';
 import 'route_localizer.dart';
 import 'route_frame_quality.dart';
 import 'route_learning_store.dart';
+import 'route_token.dart';
 
 enum RecordedRouteMode { library, record, replay }
 
@@ -76,7 +76,7 @@ class RecordedRouteController extends ChangeNotifier {
       return;
     }
     learningSaveFailed = false;
-    _learningTrip = _newId();
+    _learningTrip = newRouteToken();
     _changed();
   }
 
@@ -439,10 +439,6 @@ class RecordedRouteController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  String _newId() => List.generate(
-    16,
-    (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
   void _error(Object error) {
     problem = error is RouteStoreFailure
         ? error.problem.name
@@ -505,7 +501,7 @@ class RecordedRouteController extends ChangeNotifier {
     _manualEntryPending = false;
     automaticRecording = automatic;
     automaticCandidates = 0;
-    _id = _newId();
+    _id = newRouteToken();
     _building = 'b-$_id';
     _name = name.trim();
     _revision = 0;
@@ -578,7 +574,7 @@ class RecordedRouteController extends ChangeNotifier {
         return n.floor;
       }
     }
-    return FloorRef(_building, 'f-${_newId()}', label.trim());
+    return FloorRef(_building, 'f-${newRouteToken()}', label.trim());
   }
 
   RouteSegment _edge(int index, ConnectorMode mode, bool confirmed) {

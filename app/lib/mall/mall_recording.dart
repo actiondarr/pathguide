@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -6,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../route_memory/route_landmark_client.dart';
 import '../route_memory/route_media.dart';
 import '../route_memory/route_observation_source.dart';
+import '../route_memory/route_token.dart';
 import 'mall_map.dart';
 
 class MallCapture {
@@ -147,13 +147,7 @@ class MallRecording {
         segment.id: (label: _nodes[segment.fromId]!.name, isStart: false),
   };
 
-  static String newId() {
-    final random = Random.secure();
-    return List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
-  }
+  static String newId() => newRouteToken();
 
   MallNode _checkedNode(String name, String? existingId) {
     if (existingId != null) {

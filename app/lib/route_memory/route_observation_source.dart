@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'route_token.dart';
 
 enum RouteCaptureStatus {
   idle,
@@ -101,15 +102,7 @@ class RouteObservationSource {
   static final _rawEvents = _events.receiveBroadcastStream({
     'subscriber': 'route-camera-dart-stream',
   });
-  static String _newId() {
-    final random = Random.secure();
-    return List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
-  }
-
-  final _id = _newId();
+  final _id = newRouteToken();
   int _generation = 0, _request = 0;
   int _lastSequence = 0;
   String? _clockEpoch;
