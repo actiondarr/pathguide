@@ -82,6 +82,7 @@ class WidgetSource extends RouteObservationSource {
   Future<RouteCaptureStatus> start({
     required String routeId,
     required int routeVersion,
+    bool trackWalking = false,
   }) async => RouteCaptureStatus.running;
   @override
   Future<RouteCaptureResult> capture() async => RouteCaptureResult(
