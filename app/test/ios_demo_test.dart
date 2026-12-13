@@ -1248,6 +1248,118 @@ void main() {
     await close(tester);
   });
 
+  void questionFrame(double x) {
+    ServicesBinding.instance.channelBuffers.push(
+      'hk.pathguide/vision/frame',
+      const StandardMethodCodec().encodeSuccessEnvelope({
+        'detections': [
+          {'id': 7, 'score': .95, 'cx': x, 'cy': .5, 'w': .1, 'h': .2},
+        ],
+        'frameWidth': 1280,
+        'frameHeight': 720,
+      }),
+      (_) {},
+    );
+  }
+
+  testWidgets(
+    'offline question uses latest frame, cancel ignores late transcript',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('hk.pathguide/menu');
+      var result = Completer<Object?>();
+      var cancelled = 0;
+      final requests = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'cancelMenu') cancelled++;
+        if (call.method == 'listenMenuQuery') {
+          requests.add((call.arguments as Map)['allowNetwork']);
+          return result.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await start(tester);
+      questionFrame(.15);
+      await flushAsync(tester);
+      Future<void> ask() async {
+        await tester.tap(find.byKey(const ValueKey('ask-recognition')));
+        await tester.pumpAndSettle();
+        speechCalls.clear();
+        await tester.tap(find.text('粵語提問（離線）'));
+        await tester.pump();
+      }
+
+      await ask();
+      expect(requests, [false]);
+      questionFrame(.85);
+      await tester.pump();
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      result.complete({'outcome': 'finalText', 'text': '垃圾桶喺邊？'});
+      await tester.pumpAndSettle();
+      expect(
+        speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+        '畫面右邊，垃圾桶',
+      );
+      expect(find.text('畫面右邊，垃圾桶'), findsOneWidget);
+      questionFrame(.15);
+      await flushAsync(tester);
+      expect(find.text('畫面右邊，垃圾桶'), findsNothing);
+      expect(find.text('辨識到：畫面左邊，垃圾桶'), findsOneWidget);
+      result = Completer<Object?>();
+      await ask();
+      await tester.tap(find.text('停止收音'));
+      await tester.pump();
+      result.complete({'outcome': 'finalText', 'text': '垃圾桶喺邊？'});
+      await tester.pumpAndSettle();
+      expect(cancelled, 1);
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.tap(find.text('右邊有咩？'));
+      await tester.pumpAndSettle();
+      expect(
+        speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+        contains('未有最新結果'),
+      );
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'voice denied leaves typed questions available and rejects unsupported requests',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('hk.pathguide/menu');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw PlatformException(code: 'speech_denied'),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await start(tester);
+      await tester.tap(find.text('問一下'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粵語提問（離線）'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('請檢查權限'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '可以過馬路嗎？');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('未能理解'), findsOneWidget);
+      questionFrame(.5);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '垃圾桶喺邊？');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(
+        speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+        '畫面中央，垃圾桶',
+      );
+      await close(tester);
+    },
+  );
+
   testWidgets(
     'camera replay uses the current threshold and clears on restart',
     (tester) async {
@@ -1446,6 +1558,19 @@ void main() {
     final announcements = messages.whereType<Map>().where(
       (m) => m['type'] == 'announce',
     );
+    expect(announcements, hasLength(1));
+    expect(
+      (announcements.single['data'] as Map)['message'],
+      startsWith('模擬結果：'),
+    );
+    expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    messages.clear();
+    await tester.tap(find.text('問一下'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('左邊有咩？'));
+    await flushAsync(tester);
     expect(announcements, hasLength(1));
     expect(
       (announcements.single['data'] as Map)['message'],

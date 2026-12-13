@@ -1,4 +1,6 @@
 import 'screen_reader.dart';
+import 'recognition_question_dialog.dart';
+import '../vision/recognition_question.dart';
 import '../l10n/app_language.dart';
 
 import 'dart:async';
@@ -521,8 +523,63 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     simulated: _mode == SourceMode.mock,
   );
 
-  Future<void> _readCurrentResult() async {
-    if (!_sourceReady || !_active || _controlsOpen || _reading) return;
+  RecognitionQuestion? _answeredQuestion;
+  String? _answer;
+  Timer? _answerExpiry;
+
+  Future<void> _ask() async {
+    if (!_canObserve) return;
+    setState(() => _controlsOpen = true);
+    _stopSpeech();
+    final english = widget.settings.language == AppLanguage.english;
+    RecognitionQuestion? question;
+    try {
+      await _speechStop;
+      if (!mounted || !_recognizing) return;
+      question = await showDialog<RecognitionQuestion>(
+        context: context,
+        builder: (_) =>
+            RecognitionQuestionDialog(english: english, voiceAvailable: _isIOS),
+      );
+    } finally {
+      if (mounted) setState(() => _controlsOpen = false);
+    }
+    if (!mounted || !_recognizing) return;
+    if (question == null) {
+      await _announcePendingStatus();
+      return;
+    }
+    await _readCurrentResult(question);
+  }
+
+  String _answerFor(RecognitionQuestion question, List<Detection> detections) {
+    final english = widget.settings.language == AppLanguage.english;
+    final source = _source;
+    if (source is PlatformVision &&
+        question.label != null &&
+        !source.classIds.contains(question.label!.id)) {
+      return english
+          ? 'This model does not support that object.'
+          : '目前模型未支援呢類物件。';
+    }
+    final prefix = _mode == SourceMode.mock
+        ? (english ? 'Simulated result. ' : '模擬結果：')
+        : '';
+    return prefix +
+        question.answer(
+          detections,
+          threshold: widget.settings.speakThreshold,
+          english: english,
+        );
+  }
+
+  Future<void> _readCurrentResult([RecognitionQuestion? question]) async {
+    if (!_sourceReady ||
+        !_active ||
+        _controlsOpen ||
+        (_reading && question == null)) {
+      return;
+    }
     final generation = _sourceGeneration;
     _reading = true;
     try {
@@ -534,8 +591,18 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           time == null ||
               DateTime.now().difference(time) > FrameFreshness.lifetime
           ? '暫時未有最新結果，請保持手機穩定再試。'
-          : _summarize(_detections);
-      setState(() => _readback = text);
+          : question == null
+          ? _summarize(_detections)
+          : _answerFor(question, _detections);
+      if (question != null) {
+        _answeredQuestion = question;
+        setState(() => _answer = text);
+        _answerExpiry = Timer(FrameFreshness.lifetime, () {
+          if (mounted) setState(_clearAnswer);
+        });
+      } else {
+        setState(() => _readback = text);
+      }
       await _voice.channel(SpeechChannel.environment).speak(text);
     } catch (error) {
       if (mounted) {
@@ -739,7 +806,14 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     }
   }
 
+  void _clearAnswer() {
+    _answeredQuestion = null;
+    _answerExpiry?.cancel();
+    _answer = null;
+  }
+
   void _stopSpeech() {
+    _clearAnswer();
     _scene.interrupt();
     _announcer.enabled = false;
     final stopping = _voice.stop();
@@ -867,6 +941,11 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     // 「滑动条不生效」或「框数对不上」，且不报错。
     _lastResultAt = now.subtract(FrameFreshness.lifetime - remaining);
     _armResultExpiry(remaining);
+    final question = _answeredQuestion;
+    if (question != null && _answerFor(question, frame.detections) != _answer) {
+      _clearAnswer();
+      unawaited(_voice.stopOwned(SpeechChannel.environment));
+    }
     // Also retry after a delayed TTS setup or a screen-reader route change.
     // The status helper serializes itself and reads only the active generation.
     if (_pendingStatusAnnouncement != null) {
@@ -880,6 +959,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         _speechStop == null &&
         !_controlsOpen &&
         !_reading &&
+        _answer == null &&
         _pendingStatusAnnouncement == null;
     if (_announcer.enabled &&
         !_announcer.isSpeaking &&
@@ -914,6 +994,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     final generation = _sourceGeneration;
     _resultExpiry = Timer(remaining, () {
       if (!_isCurrent(generation)) return;
+      _clearAnswer();
       _announcer.enabled = false;
       unawaited(_voice.stopOwned(SpeechChannel.environment));
       setState(() {
@@ -1002,6 +1083,15 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                  TextButton(
+                    key: const ValueKey('ask-recognition'),
+                    onPressed: _recognizing ? _ask : null,
+                    child: Text(
+                      widget.settings.language == AppLanguage.english
+                          ? 'Ask'
+                          : '問一下',
+                    ),
+                  ),
                   PromptSettingsButton(settings: widget.settings),
                 ],
               ),
@@ -1049,7 +1139,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                                   !_controlsOpen &&
                                   !MediaQuery.supportsAnnounceOf(context),
                               child: AppText(
-                                _readback,
+                                _answer ?? _readback,
                                 key: const ValueKey('current-result'),
                               ),
                             ),
