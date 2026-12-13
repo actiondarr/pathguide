@@ -453,7 +453,11 @@ class PlatformVision implements VisionSource {
       _rawFrameWidth = w;
       _rawFrameHeight = h;
     }
+    final observed = raw['observedAtMs'];
     return VisionFrame(
+      observedAtMs: raw.containsKey('observedAtMs')
+          ? (observed is int ? observed : 0)
+          : null,
       detections: _parseDetections(raw[VisionKeys.detections])
           .where((d) => _acceptedClassIds.contains(d.id))
           .toList(growable: false),

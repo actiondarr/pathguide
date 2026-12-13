@@ -1212,10 +1212,11 @@ void main() {
     'silent camera withdraws old boxes and replay never reads the old object',
     (tester) async {
       await start(tester);
-      Future<void> frame() async {
+      Future<void> frame({int ageMs = 0}) async {
         ServicesBinding.instance.channelBuffers.push(
           'hk.pathguide/vision/frame',
           const StandardMethodCodec().encodeSuccessEnvelope({
+            'observedAtMs': DateTime.now().millisecondsSinceEpoch - ageMs,
             'detections': [
               {'id': 7, 'score': .95, 'cx': .5, 'cy': .5, 'w': .2, 'h': .2},
             ],
@@ -1228,9 +1229,11 @@ void main() {
         await flushAsync(tester);
       }
 
-      await frame();
+      await frame(ageMs: 2000);
       expect(painter(tester).mapped, hasLength(1));
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+      expect(painter(tester).mapped, isEmpty);
+      await frame(ageMs: 3500);
       expect(painter(tester).mapped, isEmpty);
       expect(find.textContaining('結果已過期'), findsOneWidget);
       await flushAsync(tester);

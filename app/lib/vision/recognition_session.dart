@@ -37,6 +37,8 @@ class RecognitionSession extends ChangeNotifier {
 
   void _streamFailed(int generation) {
     if (_disposed || generation != _generation) return;
+    // A terminal stream event invalidates pending initialization too.
+    ++_generation;
     _freshness?.cancel();
     _initialized = false;
     _cancelSpeech();
@@ -49,9 +51,9 @@ class RecognitionSession extends ChangeNotifier {
     unawaited(announcer.cancel().catchError((Object _) {}));
   }
 
-  void _armFreshness(int generation) {
+  void _armFreshness(int generation, Duration remaining) {
     _freshness?.cancel();
-    _freshness = Timer(const Duration(seconds: 3), () {
+    _freshness = Timer(remaining, () {
       if (_disposed || generation != _generation) return;
       _expired = true;
       frame = null;
@@ -87,17 +89,20 @@ class RecognitionSession extends ChangeNotifier {
           if (_disposed || generation != _generation || !requested) return;
           final next = createSource();
           source = next;
+          final freshness = FrameFreshness();
           _subscription = next.frames.listen(
             (value) {
               if (_disposed || generation != _generation || !_initialized) {
                 return;
               }
+              final remaining = freshness.accept(value, DateTime.now());
+              if (remaining == null) return;
               _expired = false;
               frame = value;
               status = value.detections.isEmpty
                   ? '暫未辨識到支援的物件。可繼續觀察或停止；不代表前方暢通。'
                   : '辨識中';
-              _armFreshness(generation);
+              _armFreshness(generation, remaining);
               announcer.enabled = speakObjects?.call() ?? true;
               if (announcer.enabled) announcer.onFrame(value.detections);
               _notify();
@@ -112,7 +117,7 @@ class RecognitionSession extends ChangeNotifier {
             status = result.message;
             announcer.reset();
             announcer.enabled = ready;
-            if (ready) _armFreshness(generation);
+            if (ready) _armFreshness(generation, FrameFreshness.lifetime);
           } catch (_) {
             if (_disposed || generation != _generation) return;
             status = '辨識暫時不可用，請停止後重試。';

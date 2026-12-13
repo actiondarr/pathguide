@@ -346,6 +346,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
   double _inferenceMs = 0;
   double _fps = 0;
+  var _freshness = FrameFreshness();
   DateTime _lastFrameAt = DateTime.now();
 
   String _status = '尚未開始辨識';
@@ -660,6 +661,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       if (!_isCurrent(generation)) return;
       _announcer.reset();
       _fps = 0;
+      _freshness = FrameFreshness();
       _lastFrameAt = DateTime.now();
       final source = _makeSource(mode);
       _source = source;
@@ -934,6 +936,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   void _onFrame(VisionFrame frame) {
     if (!mounted || !_active || !_requestedRunning || !_sourceReady) return;
     final now = DateTime.now();
+    final remaining = _freshness.accept(frame, now);
+    if (remaining == null) return;
     final dt = now.difference(_lastFrameAt).inMicroseconds;
     _lastFrameAt = now;
     if (widget.settings.feedbackEnabled &&
@@ -953,8 +957,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     // **不再按阈值过滤**：阈值已在来源内部生效（原生侧丢弃低分框，
     // 假源同样按 threshold 过滤）。两处各过滤一次时，不一致的表现是
     // 「滑动条不生效」或「框数对不上」，且不报错。
-    _lastResultAt = now;
-    _armResultExpiry();
+    _lastResultAt = now.subtract(FrameFreshness.lifetime - remaining);
+    _armResultExpiry(remaining);
     // Also retry after a delayed TTS setup or a screen-reader route change.
     // The status helper serializes itself and reads only the active generation.
     if (_pendingStatusAnnouncement != null) {
@@ -1001,10 +1005,10 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     });
   }
 
-  void _armResultExpiry() {
+  void _armResultExpiry([Duration remaining = FrameFreshness.lifetime]) {
     _resultExpiry?.cancel();
     final generation = _sourceGeneration;
-    _resultExpiry = Timer(const Duration(seconds: 3), () {
+    _resultExpiry = Timer(remaining, () {
       if (!_isCurrent(generation)) return;
       _announcer.enabled = false;
       unawaited(_voice.stopOwned(SpeechChannel.environment));

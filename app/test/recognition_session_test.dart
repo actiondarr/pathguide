@@ -32,6 +32,83 @@ class Camera implements VisionSource {
 }
 
 void main() {
+  testWidgets('delayed, duplicate and older frames cannot renew navigation', (
+    tester,
+  ) async {
+    final camera = Camera()
+      ..ready.complete(const VisionSourceStatus(ok: true, message: 'ready'));
+    final session = RecognitionSession(
+      createSource: () => camera,
+      announcer: Announcer(speaker: NullSpeaker()),
+    );
+    await session.setRunning(true);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    Future<void> send(int observed) async {
+      camera.events.add(
+        VisionFrame(
+          observedAtMs: observed,
+          detections: const [],
+          inferenceMs: 2,
+          frameWidth: 100,
+          frameHeight: 100,
+        ),
+      );
+      await tester.pump();
+    }
+
+    await send(now - 3100);
+    await send(now + 5000);
+    expect(session.frame, isNull);
+    await send(now - 2000);
+    final accepted = session.frame;
+    expect(accepted, isNotNull);
+    await tester.pump(const Duration(milliseconds: 400));
+    await send(now - 2000);
+    await send(now - 2200);
+    expect(session.frame, same(accepted));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(session.frame, isNull);
+    expect(session.ready, isFalse);
+    await send(DateTime.now().millisecondsSinceEpoch);
+    expect(session.ready, isTrue);
+    session.dispose();
+    await tester.pump();
+    await camera.events.close();
+  });
+
+  for (final closeStream in [true, false]) {
+    testWidgets(
+      'startup stream ${closeStream ? "closure" : "error"} beats late success',
+      (tester) async {
+        final camera = Camera();
+        final session = RecognitionSession(
+          createSource: () => camera,
+          announcer: Announcer(speaker: NullSpeaker()),
+        );
+        final start = session.setRunning(true);
+        await tester.pump();
+        if (closeStream) {
+          await camera.events.close();
+        } else {
+          camera.events.addError(StateError('lost stream'));
+        }
+        await tester.pump();
+        final failure = session.failureNotice;
+        expect(failure, isNotNull);
+        camera.ready.complete(
+          const VisionSourceStatus(ok: true, message: 'late success'),
+        );
+        await start;
+        expect(session.ready, isFalse);
+        await tester.pump(const Duration(seconds: 4));
+        expect(session.failureNotice, failure);
+        session.dispose();
+        await tester.pump();
+        if (!closeStream) await camera.events.close();
+      },
+    );
+  }
+
   testWidgets(
     'expired navigation recognition withdraws speech and recovers on a new frame',
     (tester) async {
