@@ -19,6 +19,12 @@ abstract class Speaker {
   Future<List<String>> languages();
 }
 
+/// Distinguish a completed output request from one dropped by priority.
+/// Screen reader submission does not confirm audible playback.
+abstract interface class CoordinatedSpeaker implements Speaker {
+  Future<bool> trySpeak(String text, {required bool Function() isCurrent});
+}
+
 /// 什么都说不做的扬声器，供桌面调试与测试使用。
 class NullSpeaker implements Speaker {
   @override
@@ -157,14 +163,36 @@ class Announcer {
           (c) => '${FrameRegion.of(c.detection).zh}${announceTextFor(c.label)}',
         )
         .join('、');
-    for (final c in selected) {
-      _lastByRegion[(c.label.id, FrameRegion.of(c.detection))] = now;
-      _lastByRegion[(c.label.id, FrameRegion.unknown)] = now;
-      _record(c.label, c.detection.score, text, now, force ? '強制播報' : '正常播報');
-    }
-    _lastAny = now;
-    _lastSpeech = _speak(text);
-    return history.last;
+    final generation = _speechGeneration;
+    _lastSpeech = _speak(text).then((delivered) {
+      if (generation != _speechGeneration) return;
+      final at = _clock();
+      for (final c in selected) {
+        if (delivered) {
+          _lastByRegion[(c.label.id, FrameRegion.of(c.detection))] = at;
+          _lastByRegion[(c.label.id, FrameRegion.unknown)] = at;
+          _lastAny = at;
+        }
+        _record(
+          c.label,
+          c.detection.score,
+          text,
+          at,
+          !delivered
+              ? '跳過：未完成播報'
+              : force
+              ? '強制播報'
+              : '正常播報',
+        );
+      }
+    });
+    return Announcement(
+      label: selected.last.label,
+      score: selected.last.detection.score,
+      text: text,
+      at: now,
+      reason: '待播報',
+    );
   }
 
   String? _rejectReason(
@@ -221,15 +249,23 @@ class Announcer {
     if (history.length > 50) history.removeAt(0);
   }
 
-  Future<void> _speak(String text) async {
-    if (!enabled) return;
+  Future<bool> _speak(String text) async {
+    if (!enabled) return false;
     final generation = _speechGeneration;
     _speaking = true;
     try {
-      await _speaker.stop();
+      final speaker = _speaker;
+      if (speaker is CoordinatedSpeaker) {
+        return await speaker.trySpeak(
+          text,
+          isCurrent: () => enabled && generation == _speechGeneration,
+        );
+      }
+      await speaker.stop();
       // 暫停後即使重新啟用，也不能把上一個場景的待播語音讀出。
-      if (!enabled || generation != _speechGeneration) return;
-      await _speaker.speak(text);
+      if (!enabled || generation != _speechGeneration) return false;
+      await speaker.speak(text);
+      return true;
     } finally {
       _speaking = false;
     }
@@ -238,6 +274,7 @@ class Announcer {
   /// 清空冷却状态。切换视频/重新开始时用，否则新场景的第一个目标
   /// 会被上一个场景遗留的冷却压掉。
   void reset() {
+    ++_speechGeneration;
     _lastByRegion.clear();
     _lastAny = null;
     history.clear();

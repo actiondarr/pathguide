@@ -183,12 +183,27 @@ class SpeechCoordinator {
   }
 }
 
-class _ChannelSpeaker implements Speaker {
+class _ChannelSpeaker implements CoordinatedSpeaker {
   _ChannelSpeaker(this.coordinator, this.source);
   final SpeechCoordinator coordinator;
   final SpeechChannel source;
   @override
   Future<void> speak(String text) => coordinator._speak(source, text);
+  @override
+  Future<bool> trySpeak(
+    String text, {
+    required bool Function() isCurrent,
+  }) async {
+    var completed = false;
+    await coordinator._speak(
+      source,
+      text,
+      isCurrent: isCurrent,
+      onSceneEvent: (event) => completed = event == SceneSpeechEvent.finished,
+    );
+    return completed;
+  }
+
   @override
   Future<void> stop() => coordinator.stop(source);
   @override
