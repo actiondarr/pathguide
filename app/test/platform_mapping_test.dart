@@ -106,13 +106,20 @@ void main() {
             kFrameChannel,
             codec.encodeSuccessEnvelope({
               'detections': [
-                for (final id in [0, 5, 11, 6])
+                for (final (id, width) in [
+                  (0, 0.2),
+                  (5, 0.2),
+                  (11.0, 0.2),
+                  (6, 0),
+                  (double.nan, 0.2),
+                  (6, 0.2),
+                ])
                   {
                     'id': id,
                     'score': 0.9,
                     'cx': 0.5,
                     'cy': 0.5,
-                    'w': 0.2,
+                    'w': width,
                     'h': 0.2,
                   },
               ],

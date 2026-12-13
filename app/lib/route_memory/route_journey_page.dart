@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/confirmation_dialog.dart';
 import '../ui/screen_reader.dart';
 import '../tts/flutter_tts_speaker.dart';
 import '../outdoor_routes/outdoor_route_list.dart';
@@ -530,26 +531,9 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
     ],
   );
 
-  Future<bool> _confirm(String title, String message) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          scrollable: true,
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(t('確認', 'Confirm')),
-            ),
-          ],
-        ),
-      ) ==
-      true;
+  Future<bool> _confirm(String title, String message) =>
+      showConfirmationDialog(context, message, title: title, translate: t);
+
   Future<void> _back() async {
     if (_leaving) return;
     _leaving = true;

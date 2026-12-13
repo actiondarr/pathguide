@@ -276,27 +276,27 @@ class PlatformVision implements VisionSource {
       return VisionDiagnostics(
         modelReady: r[VisionKeys.ready] == true,
         modelPath: r[VisionKeys.modelPath] as String?,
-        inputSize: _asInt(r[VisionKeys.inputSize]) ?? 0,
-        modelClassCount: _asInt(r[VisionKeys.classes]) ?? 0,
-        analyzedFrames: _asInt(r['analyzedFrames']) ?? 0,
-        analyzeErrors: _asInt(r['analyzeErrors']) ?? 0,
+        inputSize: parseVisionInt(r[VisionKeys.inputSize]) ?? 0,
+        modelClassCount: parseVisionInt(r[VisionKeys.classes]) ?? 0,
+        analyzedFrames: parseVisionInt(r['analyzedFrames']) ?? 0,
+        analyzeErrors: parseVisionInt(r['analyzeErrors']) ?? 0,
         skippedReason: (r['skippedReason'] as String?) ?? '',
         analyzeError: (r['analyzeError'] as String?) ?? '',
-        frameWidth: _asInt(r['frameWidth']) ?? 0,
-        frameHeight: _asInt(r['frameHeight']) ?? 0,
+        frameWidth: parseVisionInt(r['frameWidth']) ?? 0,
+        frameHeight: parseVisionInt(r['frameHeight']) ?? 0,
         frameFormat: (r['frameFormat'] as String?) ?? '',
-        frameMaxScore: _asDouble(r['frameMaxScore']) ?? 0,
-        frameMinScore: _asDouble(r['frameMinScore']) ?? 0,
-        detectionCount: _asInt(r['detectionCount']) ?? 0,
-        invalidDetections: _asInt(r['invalidDetections']) ?? 0,
+        frameMaxScore: parseVisionDouble(r['frameMaxScore']) ?? 0,
+        frameMinScore: parseVisionDouble(r['frameMinScore']) ?? 0,
+        detectionCount: parseVisionInt(r['detectionCount']) ?? 0,
+        invalidDetections: parseVisionInt(r['invalidDetections']) ?? 0,
         invalidSample: (r['invalidSample'] as String?) ?? '',
         invalidByReason: _asIntMap(r['invalidByReason']),
         inputStats: (r['inputStats'] as String?) ?? '',
         outputStats: (r['outputStats'] as String?) ?? '',
         decodeStats: (r['decodeStats'] as String?) ?? '',
         bufferState: (r['bufferState'] as String?) ?? '',
-        anchors: _asInt(r['anchors']) ?? 0,
-        channels: _asInt(r['channels']) ?? 0,
+        anchors: parseVisionInt(r['anchors']) ?? 0,
+        channels: parseVisionInt(r['channels']) ?? 0,
         transposed: r['transposed'] == true,
       );
     } on PlatformException {
@@ -361,8 +361,8 @@ class PlatformVision implements VisionSource {
       );
       if (_disposed) return false;
       _loaded = reply?[VisionKeys.loaded] == true;
-      _modelClassCount = _asInt(reply?[VisionKeys.classes]) ?? 0;
-      _inputSize = _asInt(reply?[VisionKeys.inputSize]) ?? 0;
+      _modelClassCount = parseVisionInt(reply?[VisionKeys.classes]) ?? 0;
+      _inputSize = parseVisionInt(reply?[VisionKeys.inputSize]) ?? 0;
       _loadError = _loaded ? null : (reply?['error'] as String? ?? '未知原因');
       return _loaded;
     } on PlatformException catch (e) {
@@ -423,8 +423,8 @@ class PlatformVision implements VisionSource {
   }
 
   VisionFrame _parseFrame(Map<Object?, Object?> raw) {
-    final w = _asInt(raw[VisionKeys.frameWidth]) ?? 0;
-    final h = _asInt(raw[VisionKeys.frameHeight]) ?? 0;
+    final w = parseVisionInt(raw[VisionKeys.frameWidth]) ?? 0;
+    final h = parseVisionInt(raw[VisionKeys.frameHeight]) ?? 0;
     if (w > 0 && h > 0) {
       _rawFrameWidth = w;
       _rawFrameHeight = h;
@@ -434,10 +434,8 @@ class PlatformVision implements VisionSource {
       observedAtMs: raw.containsKey('observedAtMs')
           ? (observed is int ? observed : 0)
           : null,
-      detections: _parseDetections(raw[VisionKeys.detections])
-          .where((d) => _acceptedClassIds.contains(d.id))
-          .toList(growable: false),
-      inferenceMs: _asDouble(raw[VisionKeys.inferenceMs]) ?? 0,
+      detections: _parseDetections(raw[VisionKeys.detections]),
+      inferenceMs: parseVisionDouble(raw[VisionKeys.inferenceMs]) ?? 0,
       frameWidth: w,
       frameHeight: h,
       sceneSignal: LiveSceneSignal.parse(raw[VisionKeys.sceneSignal]),
@@ -450,25 +448,13 @@ class PlatformVision implements VisionSource {
   /// 这里**不再按阈值过滤**——阈值已在原生侧生效（低分框不过通道）。
   /// 两处各过滤一次时，不一致的表现是「滑动条不生效」或「框数对不上」，
   /// 且不报错。过滤只保留一处。
-  static List<Detection> _parseDetections(Object? raw) {
-    if (raw is! List) return const [];
+  List<Detection> _parseDetections(Object? raw) {
+    if (raw is! List) return List<Detection>.empty();
     return raw
         .map(Detection.fromMap)
         .whereType<Detection>()
-        .where((d) => !d.isDegenerate)
+        .where((d) => !d.isDegenerate && _acceptedClassIds.contains(d.id))
         .toList(growable: false);
-  }
-
-  static int? _asInt(Object? v) {
-    if (v is int) return v;
-    if (v is double && v.isFinite) return v.round();
-    return null;
-  }
-
-  static double? _asDouble(Object? v) {
-    if (v is double) return v;
-    if (v is int) return v.toDouble();
-    return null;
   }
 
   /// 把原生回传的 `Map<Object?, Object?>` 转成 `Map<String, int>`，逐项防御式解析。
@@ -477,7 +463,7 @@ class PlatformVision implements VisionSource {
     final out = <String, int>{};
     raw.forEach((k, v) {
       if (k is! String) return;
-      final n = _asInt(v);
+      final n = parseVisionInt(v);
       if (n != null) out[k] = n;
     });
     return out;

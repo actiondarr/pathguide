@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/confirmation_dialog.dart';
 import '../ui/screen_reader.dart';
 import '../route_memory/route_audio_note_dialog.dart';
 import '../route_memory/route_package.dart';
@@ -164,25 +165,8 @@ class _FeedbackPageState extends State<FeedbackPage>
     }
   }
 
-  Future<bool> _confirm(String body) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          scrollable: true,
-          content: Text(body),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(t('確認', 'Confirm')),
-            ),
-          ],
-        ),
-      ) ==
-      true;
+  Future<bool> _confirm(String message) =>
+      showConfirmationDialog(context, message, translate: t);
 
   Future<void> _send(FeedbackDraft draft) => _run(() async {
     try {
