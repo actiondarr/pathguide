@@ -3,9 +3,9 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/screen_reader.dart';
 import '../settings/app_settings.dart';
 import '../l10n/app_language.dart';
 import '../vision/labels.dart';
@@ -175,11 +175,7 @@ class _DepthPageState extends State<DepthPage> with WidgetsBindingObserver {
       // Read the latest value only after asynchronous voice initialization.
       final message = _summary;
       if (MediaQuery.accessibleNavigationOf(context)) {
-        await SemanticsService.sendAnnouncement(
-          View.of(context),
-          message,
-          Directionality.of(context),
-        );
+        await context.announceToScreenReader(message);
       } else {
         await speaker.speak(message);
       }

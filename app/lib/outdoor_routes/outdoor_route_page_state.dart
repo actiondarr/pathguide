@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/screen_reader.dart';
 import '../navigation/navigation_models.dart';
 import '../navigation/navigation_services.dart';
 import '../navigation/platform_navigation.dart';
@@ -12,32 +12,43 @@ import '../tts/announcer.dart';
 import '../tts/flutter_tts_speaker.dart';
 import 'outdoor_track.dart';
 
-abstract class OutdoorRoutePageState<T extends StatefulWidget> extends State<T>
+abstract class OutdoorRoutePage extends StatefulWidget {
+  const OutdoorRoutePage({
+    super.key,
+    required this.settings,
+    this.location,
+    this.speaker,
+    this.clock,
+    this.wallClock,
+  });
+
+  final AppSettings settings;
+  final LocationService? location;
+  final Speaker? speaker;
+  final Duration Function()? clock;
+  final DateTime Function()? wallClock;
+}
+
+abstract class OutdoorRoutePageState<T extends OutdoorRoutePage>
+    extends State<T>
     with WidgetsBindingObserver {
-  AppSettings get settings;
-  LocationService? get locationOverride;
-  Speaker? get speakerOverride => null;
-  Duration Function()? get clockOverride => null;
-  DateTime Function()? get wallOverride => null;
+  AppSettings get settings => widget.settings;
 
   late final _location =
-      locationOverride ??
+      widget.location ??
       NativeNavigationServices(MapProvider.apple, recordedTrack: true);
   late final _speaker =
-      speakerOverride ??
+      widget.speaker ??
       FlutterTtsSpeaker(
         onPlaybackEvent: onSpeechPlayback,
         language: settings.language,
         speechRate: settings.speechSpeed.rate,
       );
-  Duration get now => clockOverride?.call() ?? navigationNow();
-  DateTime get wallTime => wallOverride?.call() ?? DateTime.now().toUtc();
+  Duration get now => widget.clock?.call() ?? navigationNow();
+  DateTime get wallTime => widget.wallClock?.call() ?? DateTime.now().toUtc();
   bool get foreground => _foreground;
   bool get english => settings.language == AppLanguage.english;
   String tr(String zh, String en) => english ? en : zh;
-  bool liveFallback(BuildContext context) =>
-      MediaQuery.accessibleNavigationOf(context) &&
-      !MediaQuery.supportsAnnounceOf(context);
 
   bool _foreground = true;
   bool _wantLocation = false;
@@ -167,11 +178,7 @@ abstract class OutdoorRoutePageState<T extends StatefulWidget> extends State<T>
       if (MediaQuery.accessibleNavigationOf(context)) {
         if (MediaQuery.supportsAnnounceOf(context)) {
           onSpeechSubmitted(message, voiceOver: true);
-          await SemanticsService.sendAnnouncement(
-            View.of(context),
-            message,
-            Directionality.of(context),
-          );
+          await context.announceToScreenReader(message);
         }
         return;
       }

@@ -3,34 +3,27 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../navigation/navigation_models.dart';
-import '../navigation/navigation_services.dart';
 import '../route_memory/route_audio_note_dialog.dart';
 import '../route_memory/route_package.dart';
-import '../settings/app_settings.dart';
-import '../tts/announcer.dart';
 import '../ui/app_theme.dart';
 import 'outdoor_recorder.dart';
 import 'outdoor_recording_map.dart';
+import '../ui/screen_reader.dart';
 import 'outdoor_route_page_state.dart';
 import 'outdoor_route_store.dart';
 import 'outdoor_track.dart';
 
-class OutdoorRecordingPage extends StatefulWidget {
+class OutdoorRecordingPage extends OutdoorRoutePage {
   const OutdoorRecordingPage({
     super.key,
-    required this.settings,
-    this.location,
-    this.speaker,
-    this.clock,
-    this.wallClock,
+    required super.settings,
+    super.location,
+    super.speaker,
+    super.clock,
+    super.wallClock,
     this.openStore,
   });
 
-  final AppSettings settings;
-  final LocationService? location;
-  final Speaker? speaker;
-  final Duration Function()? clock;
-  final DateTime Function()? wallClock;
   final Future<OutdoorRouteStore> Function()? openStore;
 
   @override
@@ -49,17 +42,6 @@ class _OutdoorRecordingPageState
       _saving = false,
       _confirmingExit = false,
       _exiting = false;
-
-  @override
-  AppSettings get settings => widget.settings;
-  @override
-  LocationService? get locationOverride => widget.location;
-  @override
-  Speaker? get speakerOverride => widget.speaker;
-  @override
-  Duration Function()? get clockOverride => widget.clock;
-  @override
-  DateTime Function()? get wallOverride => widget.wallClock;
 
   @override
   void initState() {
@@ -475,7 +457,7 @@ class _OutdoorRecordingPageState
                   child: Text(
                     _status,
                     style: const TextStyle(color: Colors.white),
-                  ).withLiveStatus(liveFallback(context)),
+                  ).withLiveStatus(context.needsLiveRegion),
                 ),
                 if (accuracy != null)
                   Text(
@@ -690,7 +672,7 @@ class _OutdoorRecordingPageState
                     child: Text(
                       message,
                       style: const TextStyle(color: Colors.white),
-                    ).withLiveStatus(liveFallback(context)),
+                    ).withLiveStatus(context.needsLiveRegion),
                   ),
               ],
             );
@@ -787,7 +769,7 @@ class _OutdoorRecordingPageState
                     ),
                   ),
                   if (_saveError != null)
-                    Text(_saveError!).withLiveStatus(liveFallback(context)),
+                    Text(_saveError!).withLiveStatus(context.needsLiveRegion),
                   FilledButton(
                     onPressed: _saving ? null : _save,
                     child: Text(

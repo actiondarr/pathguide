@@ -7,50 +7,42 @@ import 'package:flutter/services.dart';
 import '../feedback/feedback_page.dart';
 import '../feedback/feedback_trace.dart';
 import '../l10n/app_language.dart';
-import '../overlay/box_painter.dart';
 import '../scene/live_scene_controller.dart';
 import '../scene/live_scene_signal.dart';
 import '../scene/scene_backend.dart';
 import '../settings/prompt_settings.dart';
 import '../tts/flutter_tts_speaker.dart';
 import '../tts/speech_coordinator.dart';
-import '../vision/detection.dart';
 import '../vision/platform_vision.dart';
 import '../vision/recognition_session.dart';
 import '../vision/result_summary.dart';
-import '../vision/vision_preview.dart';
+import '../navigation/navigation_camera_preview.dart';
 import '../vision/vision_source.dart';
 
 import '../navigation/navigation_models.dart';
 import '../navigation/navigation_help.dart';
-import '../navigation/navigation_services.dart';
 import '../route_memory/route_audio_note_dialog.dart';
 import '../route_memory/route_package.dart';
-import '../settings/app_settings.dart';
 import '../tts/announcer.dart';
 import 'outdoor_replay.dart';
+import '../ui/screen_reader.dart';
 import 'outdoor_route_page_state.dart';
 import 'outdoor_track.dart';
 
-class OutdoorReplayPage extends StatefulWidget {
+class OutdoorReplayPage extends OutdoorRoutePage {
   const OutdoorReplayPage({
     super.key,
-    required this.settings,
+    required super.settings,
     required this.snapshot,
-    this.location,
-    this.speaker,
-    this.clock,
-    this.wallClock,
+    super.location,
+    super.speaker,
+    super.clock,
+    super.wallClock,
     this.visionFactory,
     this.preview,
   });
 
-  final AppSettings settings;
   final RouteSnapshot snapshot;
-  final LocationService? location;
-  final Speaker? speaker;
-  final Duration Function()? clock;
-  final DateTime Function()? wallClock;
   final VisionSource Function()? visionFactory;
   final Widget? preview;
 
@@ -431,7 +423,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
 
   Future<void> _output(String text) async {
     if (!mounted || !foreground || _leaving) return;
-    if (liveFallback(context)) {
+    if (context.needsLiveRegion) {
       setState(() => _fallbackAnnouncement = text);
       onSpeechSubmitted(text, voiceOver: true);
       return;
@@ -482,25 +474,9 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
       if (_vision.ready && _vision.source != null) ...[
         SizedBox(
           height: 235,
-          child: LayoutBuilder(
-            builder: (_, constraints) => Stack(
-              fit: StackFit.expand,
-              children: [
-                widget.preview ?? const VisionPreview(),
-                CustomPaint(
-                  painter: DetectionBoxPainter(
-                    mapped: mapDetectionsToScreen(
-                      detections: _vision.frame?.detections ?? [],
-                      fit: DisplayFit.contain(
-                        frame: _vision.source!.frameSize,
-                        view: constraints.biggest,
-                      ),
-                    ),
-                    showLabels: false,
-                  ),
-                ),
-              ],
-            ),
+          child: NavigationCameraPreview(
+            session: _vision,
+            preview: widget.preview,
           ),
         ),
         Text(
@@ -515,17 +491,6 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
       ],
     ],
   );
-
-  @override
-  AppSettings get settings => widget.settings;
-  @override
-  LocationService? get locationOverride => widget.location;
-  @override
-  Speaker? get speakerOverride => widget.speaker;
-  @override
-  Duration Function()? get clockOverride => widget.clock;
-  @override
-  DateTime Function()? get wallOverride => widget.wallClock;
 
   String _status(OutdoorReplayState state) => switch (state) {
     OutdoorReplayState.waiting => tr(
@@ -872,7 +837,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                 Text(_status(state)),
                 if (_fallbackAnnouncement != null &&
                     _fallbackAnnouncement != _headingMessage &&
-                    liveFallback(context))
+                    context.needsLiveRegion)
                   Semantics(
                     liveRegion: true,
                     child: Text(_fallbackAnnouncement!),
@@ -889,7 +854,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                       ),
                     ),
                     if (_headingMessage case final message?)
-                      Text(message).withLiveStatus(liveFallback(context)),
+                      Text(message).withLiveStatus(context.needsLiveRegion),
                   ],
                   Align(
                     alignment: Alignment.centerLeft,

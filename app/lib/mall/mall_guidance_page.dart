@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 
+import '../ui/screen_reader.dart';
 import '../route_memory/route_observation_source.dart';
 import '../navigation/navigation_help.dart';
 import '../settings/app_settings.dart';
@@ -250,11 +250,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     try {
       if (accessible) {
         if (MediaQuery.supportsAnnounceOf(context)) {
-          await SemanticsService.sendAnnouncement(
-            View.of(context),
-            text,
-            Directionality.of(context),
-          );
+          await context.announceToScreenReader(text);
         }
       } else {
         await _speaker.stop();
@@ -435,7 +431,6 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     final reportId = _navigation.passageToReport;
     final report = _saved.map.segments[reportId];
     final last = _navigation.lastConfirmed;
-    final announce = MediaQuery.accessibleNavigationOf(context);
     return PopScope<MallSavedMap>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -464,7 +459,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
             children: [
               if (cameraStatus != null) Text(cameraStatus),
               Semantics(
-                liveRegion: announce && !MediaQuery.supportsAnnounceOf(context),
+                liveRegion: context.needsLiveRegion,
                 child: Text(
                   _message(_displayCue),
                   style: Theme.of(context).textTheme.titleLarge,

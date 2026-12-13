@@ -1,9 +1,9 @@
+import '../ui/screen_reader.dart';
 import '../l10n/app_language.dart';
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../settings/app_settings.dart';
@@ -114,11 +114,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     try {
       if (MediaQuery.accessibleNavigationOf(context) &&
           MediaQuery.supportsAnnounceOf(context)) {
-        await SemanticsService.sendAnnouncement(
-          View.of(context),
-          text,
-          Directionality.of(context),
-        );
+        await context.announceToScreenReader(text);
       } else {
         if (_speaker is FlutterTtsSpeaker) {
           final tts = _speaker;

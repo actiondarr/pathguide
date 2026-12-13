@@ -1,3 +1,4 @@
+import 'screen_reader.dart';
 import '../l10n/app_language.dart';
 
 import 'dart:async';
@@ -14,7 +15,6 @@ import '../tts/speech_coordinator.dart';
 import 'package:flutter/foundation.dart'
     show kDebugMode, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart'
     show
         Clipboard,
@@ -471,11 +471,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     if (_voice.owner == SpeechChannel.scene) _scene.playbackEvent('voiceover');
     if (MediaQuery.supportsAnnounceOf(context)) {
       _feedback.submitted(text, voiceOver: true);
-      await SemanticsService.sendAnnouncement(
-        View.of(context),
-        text,
-        Directionality.of(context),
-      );
+      await context.announceToScreenReader(text);
     } else {
       // Accessible result remains available even when a platform cannot send
       // explicit announcements. Do not fall back to simultaneous TTS.

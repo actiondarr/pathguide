@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/screen_reader.dart';
 import '../tts/flutter_tts_speaker.dart';
 import '../outdoor_routes/outdoor_route_list.dart';
 
@@ -206,11 +206,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
     try {
       if (MediaQuery.accessibleNavigationOf(context)) {
         if (MediaQuery.supportsAnnounceOf(context)) {
-          await SemanticsService.sendAnnouncement(
-            View.of(context),
-            text,
-            Directionality.of(context),
-          );
+          await context.announceToScreenReader(text);
         }
       } else {
         await _feedbackTts.initialize();
@@ -837,9 +833,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Semantics(
-              liveRegion:
-                  MediaQuery.accessibleNavigationOf(context) &&
-                  !MediaQuery.supportsAnnounceOf(context),
+              liveRegion: context.needsLiveRegion,
               child: Text(_blockedPassagePrompt()),
             ),
             if (detail != null && controller.notice != 'stopping')
@@ -871,9 +865,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
           ((_openedNote == null && !_playingNoteAudio) ||
               controller.actualNodeId != null) &&
           checkpoint == null &&
-          (!markFailure ||
-              (MediaQuery.accessibleNavigationOf(context) &&
-                  !MediaQuery.supportsAnnounceOf(context))) &&
+          (!markFailure || context.needsLiveRegion) &&
           ![
             'capturing',
             'captured',
@@ -1713,9 +1705,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
     final nodes = controller.nodes, next = controller.nextPoint;
     final checkpoint = controller.confirmedReplayPoint;
     final mark = controller.confirmedReplayMark;
-    final noteUsesLiveRegion =
-        MediaQuery.accessibleNavigationOf(context) &&
-        !MediaQuery.supportsAnnounceOf(context);
+    final noteUsesLiveRegion = context.needsLiveRegion;
     final target =
         exit?.id ??
         (_target != null && nodes.any((n) => n.id == _target)
@@ -1857,9 +1847,7 @@ class _RouteJourneyPageState extends State<RouteJourneyPage>
         ),
         if (checkpoint != null)
           Semantics(
-            liveRegion:
-                MediaQuery.accessibleNavigationOf(context) &&
-                !MediaQuery.supportsAnnounceOf(context),
+            liveRegion: context.needsLiveRegion,
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),

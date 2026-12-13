@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/screen_reader.dart';
 import '../route_memory/route_audio_note_dialog.dart';
 import '../route_memory/route_package.dart';
 import '../settings/app_settings.dart';
@@ -204,11 +204,7 @@ class _FeedbackPageState extends State<FeedbackPage>
   Future<void> _listen(String text) async {
     if (MediaQuery.accessibleNavigationOf(context)) {
       if (MediaQuery.supportsAnnounceOf(context)) {
-        await SemanticsService.sendAnnouncement(
-          View.of(context),
-          text,
-          Directionality.of(context),
-        );
+        await context.announceToScreenReader(text);
       }
       return;
     }

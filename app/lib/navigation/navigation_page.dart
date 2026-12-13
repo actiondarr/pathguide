@@ -1,3 +1,4 @@
+import '../ui/screen_reader.dart';
 import '../l10n/app_language.dart';
 import '../feedback/feedback_page.dart';
 import '../feedback/feedback_trace.dart';
@@ -5,7 +6,6 @@ import '../feedback/feedback_trace.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../mall/mall_page.dart' show MallPlan;
@@ -17,10 +17,8 @@ import '../tts/speech_coordinator.dart';
 import '../vision/recognition_session.dart';
 import '../vision/vision_source.dart';
 import '../vision/platform_vision.dart';
-import '../vision/vision_preview.dart';
+import 'navigation_camera_preview.dart';
 import '../vision/result_summary.dart';
-import '../overlay/box_painter.dart';
-import '../vision/detection.dart';
 import 'destination_store.dart';
 import 'navigation_controller.dart';
 import 'navigation_models.dart';
@@ -227,11 +225,7 @@ class _NavigationPageState extends State<NavigationPage>
     try {
       if (MediaQuery.accessibleNavigationOf(context)) {
         _feedback.submitted(text, voiceOver: true);
-        await SemanticsService.sendAnnouncement(
-          View.of(context),
-          text,
-          Directionality.of(context),
-        );
+        await context.announceToScreenReader(text);
       } else {
         final tts = _speaker;
         if (tts is FlutterTtsSpeaker) {
@@ -800,27 +794,7 @@ class _NavigationPageState extends State<NavigationPage>
                     if (_recognition.ready)
                       SizedBox(
                         height: 220,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) => Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              const VisionPreview(),
-                              CustomPaint(
-                                painter: DetectionBoxPainter(
-                                  mapped: mapDetectionsToScreen(
-                                    detections:
-                                        _recognition.frame?.detections ?? [],
-                                    fit: DisplayFit.contain(
-                                      frame: _recognition.source!.frameSize,
-                                      view: constraints.biggest,
-                                    ),
-                                  ),
-                                  showLabels: false,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        child: NavigationCameraPreview(session: _recognition),
                       ),
                     AppText(
                       resultSummary(
