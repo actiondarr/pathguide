@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 
+import '../serial_queue.dart';
 import '../route_memory/encrypted_route_store.dart';
 import '../route_memory/route_file_policy.dart';
 
@@ -61,7 +62,8 @@ class FeedbackStore {
   final RouteFilePolicy? files;
   static const maxDrafts = 12;
   static final _cipher = AesGcm.with256bits();
-  static final _queues = <String, Future<void>>{};
+  static final _queues = <String, SerialQueue>{};
+  late final _queue = _queues.putIfAbsent(directory.path, SerialQueue.new);
 
   static Future<FeedbackStore> open({
     Directory? root,
@@ -75,17 +77,6 @@ class FeedbackStore {
       vault ?? DeviceRouteKeyVault.feedback(),
       policy,
     );
-  }
-
-  Future<T> _locked<T>(Future<T> Function() action) {
-    final next = (_queues[directory.path] ?? Future<void>.value()).then(
-      (_) => action(),
-    );
-    _queues[directory.path] = next.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return next;
   }
 
   File get _catalog => File('${directory.path}/catalog.enc');
@@ -139,9 +130,9 @@ class FeedbackStore {
     }
   }
 
-  Future<List<FeedbackDraft>> list() => _locked(_read);
+  Future<List<FeedbackDraft>> list() => _queue.run(_read);
 
-  Future<void> save(FeedbackDraft draft) => _locked(() async {
+  Future<void> save(FeedbackDraft draft) => _queue.run(() async {
     final drafts = await _read();
     final index = drafts.indexWhere((d) => d.id == draft.id);
     if (index < 0 && drafts.length >= maxDrafts) {
@@ -155,7 +146,7 @@ class FeedbackStore {
     await _write(drafts);
   });
 
-  Future<void> delete(String id) => _locked(() async {
+  Future<void> delete(String id) => _queue.run(() async {
     final drafts = await _read()
       ..removeWhere((d) => d.id == id);
     await _write(drafts);
@@ -163,7 +154,7 @@ class FeedbackStore {
 
   /// Transports must use draft.id as their idempotency key. A failed send leaves the original.
   Future<bool> send(FeedbackDraft draft, FeedbackTransport? transport) =>
-      _locked(() async {
+      _queue.run(() async {
         final drafts = await _read();
         final index = drafts.indexWhere((d) => d.id == draft.id);
         if (index < 0 || transport == null) return false;

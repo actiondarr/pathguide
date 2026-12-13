@@ -64,6 +64,21 @@ void main() {
     },
   );
 
+  test('two stores sharing one directory preserve concurrent saves', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'pg-feedback-test-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final vault = MemoryRouteVault();
+    final first = await FeedbackStore.open(root: directory, vault: vault);
+    final second = await FeedbackStore.open(root: directory, vault: vault);
+    FeedbackDraft draft() =>
+        FeedbackDraft(feedbackId(), 'outdoorReplay', DateTime.utc(2026), []);
+    final a = draft(), b = draft();
+    await Future.wait([first.save(a), second.save(b)]);
+    expect((await first.list()).map((d) => d.id), [b.id, a.id]);
+  });
+
   test('encrypted draft reopens, unsuccessful delivery keeps it, and retry uses the same ID', () async {
     final directory = await Directory.systemTemp.createTemp(
       'pg-feedback-test-',

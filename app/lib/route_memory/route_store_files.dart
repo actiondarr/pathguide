@@ -6,15 +6,6 @@ import 'route_file_policy.dart';
 
 String routeSha256(List<int> bytes) => sha256.convert(bytes).toString();
 
-class RouteStoreQueue {
-  Future<void> _tail = Future.value();
-  Future<T> run<T>(Future<T> Function() action) {
-    final next = _tail.then((_) => action());
-    _tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return next;
-  }
-}
-
 class RouteStoreFiles {
   const RouteStoreFiles(this._policy);
   final RouteFilePolicy? _policy;

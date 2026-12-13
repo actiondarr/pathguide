@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import '../serial_queue.dart';
 import 'encrypted_route_store.dart';
 import 'route_file_policy.dart';
 import 'route_store_files.dart';
@@ -27,15 +28,15 @@ class RouteLearningStore {
     this.policy,
     this.clock,
     this.checkpoint,
-  ) : _actor = _actors.putIfAbsent(directory.path, RouteStoreQueue.new);
-  static final Map<String, RouteStoreQueue> _actors = {};
+  ) : _actor = _actors.putIfAbsent(directory.path, SerialQueue.new);
+  static final Map<String, SerialQueue> _actors = {};
   final Directory directory;
   final RouteKeyVault vault;
   final RouteFilePolicy? policy;
   late final _files = RouteStoreFiles(policy);
   final DateTime Function() clock;
   final Future<void> Function()? checkpoint;
-  final RouteStoreQueue _actor;
+  final SerialQueue _actor;
   final _cipher = AesGcm.with256bits();
   int _epoch = 0;
   static const retention = Duration(days: 7);

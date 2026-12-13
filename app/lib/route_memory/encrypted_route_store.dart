@@ -9,6 +9,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../serial_queue.dart';
 import 'route_package.dart';
 import 'route_file_policy.dart';
 import 'route_store_files.dart';
@@ -68,7 +69,7 @@ class RouteStoreLimits {
       viewsPerRoute;
 }
 
-class _RouteActor extends RouteStoreQueue {
+class _RouteActor extends SerialQueue {
   final Map<String, int> routeEpoch = {};
 }
 

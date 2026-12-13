@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../serial_queue.dart';
 import 'announcer.dart';
 
 enum SpeechChannel { scene, environment, sceneStatus, navigation }
@@ -21,7 +22,7 @@ enum SceneSpeechEvent {
 class SpeechCoordinator {
   SpeechCoordinator(this.output);
   final Speaker output;
-  Future<void> _operations = Future<void>.value();
+  final _operations = SerialQueue();
   SpeechChannel? _owner;
   int _generation = 0;
   bool _suspended = false;
@@ -96,12 +97,6 @@ class SpeechCoordinator {
 
   Speaker channel(SpeechChannel channel) => _ChannelSpeaker(this, channel);
 
-  Future<void> _serialize(Future<void> Function() action) {
-    final next = _operations.then((_) => action());
-    _operations = next.catchError((Object _) {});
-    return next;
-  }
-
   Future<void> suspend(bool value) async {
     _suspended = value;
     if (value) await stop();
@@ -125,7 +120,7 @@ class SpeechCoordinator {
     ++_generation;
     _owner = null;
     _changed();
-    return _serialize(output.stop);
+    return _operations.run(output.stop);
   }
 
   Future<void> _speak(
@@ -149,7 +144,7 @@ class SpeechCoordinator {
 
     Future<void>? utterance;
     try {
-      await _serialize(() async {
+      await _operations.run(() async {
         if (!stillCurrent()) return;
         await output.stop();
         if (!stillCurrent()) return;
