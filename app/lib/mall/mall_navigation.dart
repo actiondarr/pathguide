@@ -198,9 +198,7 @@ class MallNavigation {
       _anchorCandidateAt = null;
       if (_atDoor &&
           (frame.stationarySample == null ||
-              (_doorSteps != null &&
-                  frame.walkingSteps != null &&
-                  _doorSteps != frame.walkingSteps))) {
+              _stepsChanged(_doorSteps, frame.walkingSteps))) {
         _losePosition();
       }
       if (sign != null) _seeSign(sign, frame);
@@ -225,9 +223,7 @@ class MallNavigation {
       if (doorSide != null && _map.segments[anchor]?.blocked == false) {
         if (_atDoor &&
             _validDoorFrame(anchorView, frame) &&
-            (frame.walkingSteps == null ||
-                _doorSteps == null ||
-                frame.walkingSteps == _doorSteps)) {
+            !_stepsChanged(_doorSteps, frame.walkingSteps)) {
           _lastSeenAt = frame.capturedAt;
           return;
         }
@@ -310,15 +306,13 @@ class MallNavigation {
       steps: frame.walkingSteps,
     );
     if (_approach != null && _approach!.edge.id != edge.id) _clearApproach();
-    if (prior == null ||
-        prior.sign.segmentId != edge.id ||
-        prior.sign.order! >= sign.order! ||
-        frame.capturedAt - prior.time > _approachValidity ||
+    if (prior == null || prior.sign.segmentId != edge.id) return;
+    if (prior.sign.order! >= sign.order!) {
+      _clearApproach();
+      return;
+    }
+    if (frame.capturedAt - prior.time > _approachValidity ||
         !_motionSince(prior.steps, frame.walkingSteps)) {
-      if (prior?.sign.segmentId == edge.id &&
-          prior!.sign.order! >= sign.order!) {
-        _clearApproach();
-      }
       return;
     }
     _approach = (edge: edge, time: frame.capturedAt, steps: frame.walkingSteps);
@@ -465,6 +459,10 @@ class MallNavigation {
     }
   }
 
+  // The pedometer may stop reporting when the user stands still at a door.
+  static bool _stepsChanged(int? earlier, int? current) =>
+      earlier != null && current != null && earlier != current;
+
   bool _validDoorFrame(String view, MallObservation frame) =>
       frame.alignedEntranceView == view &&
       frame.stationarySample?.isFinite == true;
@@ -481,9 +479,7 @@ class MallNavigation {
         previous.alignedEntranceView == view &&
         frame.capturedAt - previous.capturedAt <= maximumFrameAge &&
         frame.stationarySample! > previous.stationarySample! &&
-        (previous.walkingSteps == null ||
-            frame.walkingSteps == null ||
-            previous.walkingSteps == frame.walkingSteps);
+        !_stepsChanged(previous.walkingSteps, frame.walkingSteps);
   }
 
   void recheckEntrance(Duration now) {

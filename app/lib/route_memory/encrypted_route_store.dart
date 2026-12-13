@@ -289,6 +289,7 @@ class EncryptedRouteStore {
     SecretKey key,
     String aad, {
     int limit = 2 * 1024 * 1024,
+    String? expectedSha,
   }) async {
     try {
       if (await FileSystemEntity.type(file.path, followLinks: false) !=
@@ -296,7 +297,13 @@ class EncryptedRouteStore {
           await file.length() > limit) {
         throw const FormatException();
       }
-      final sealed = jsonDecode(await file.readAsString()) as Map;
+      // Verify and decrypt the same bytes, without reopening the file.
+      final bytes = await file.readAsBytes();
+      if (bytes.length > limit ||
+          (expectedSha != null && _sha(bytes) != expectedSha)) {
+        throw const FormatException();
+      }
+      final sealed = _decodeMap(bytes);
       return await _cipher.decrypt(
         SecretBox(
           base64Decode(sealed['data'] as String),
@@ -311,20 +318,8 @@ class EncryptedRouteStore {
     }
   }
 
-  Future<Map<String, dynamic>> _unseal(
-    File file,
-    SecretKey key,
-    String aad, {
-    int limit = 2 * 1024 * 1024,
-  }) async {
-    try {
-      return jsonDecode(
-        utf8.decode(await _unsealBytes(file, key, aad, limit: limit)),
-      ) as Map<String, dynamic>;
-    } catch (_) {
-      throw const RouteStoreFailure(RouteProblem.corrupt);
-    }
-  }
+  Map<String, dynamic> _decodeMap(List<int> bytes) =>
+      jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
 
   Map<String, dynamic> _empty() => {
     'schema': 1,
@@ -334,8 +329,8 @@ class EncryptedRouteStore {
   };
   Future<Map<String, dynamic>> _catalog(SecretKey key) async {
     if (!await _catalogFile.exists()) return _empty();
-    final cat = await _unseal(_catalogFile, key, 'catalog');
     try {
+      final cat = _decodeMap(await _unsealBytes(_catalogFile, key, 'catalog'));
       if ((cat['schema'] != 1 && !(_mall && cat['schema'] == 2)) ||
           cat['owner'] != 'device-local') {
         throw const RouteStoreFailure(RouteProblem.incompatible);
@@ -474,17 +469,14 @@ class EncryptedRouteStore {
     if (info == null) throw const RouteStoreFailure(RouteProblem.notFound);
     final file = File('${_routeDir(id).path}/${info['file']}');
     try {
-      if (await file.length() > _versionEnvelopeLimit) {
-        throw const RouteStoreFailure(RouteProblem.corrupt);
-      }
-      if (_sha(await file.readAsBytes()) != info['sha']) {
-        throw const RouteStoreFailure(RouteProblem.corrupt);
-      }
-      final v = await _unseal(
-        file,
-        key,
-        '$id/$version',
-        limit: _versionEnvelopeLimit,
+      final v = _decodeMap(
+        await _unsealBytes(
+          file,
+          key,
+          '$id/$version',
+          limit: _versionEnvelopeLimit,
+          expectedSha: info['sha'] as String,
+        ),
       );
       final document = RouteDocument.fromMap(
         v['document'] as Map<String, dynamic>,
@@ -528,16 +520,16 @@ class EncryptedRouteStore {
     }
   }
 
+  List<int> _versions(Map entry) =>
+      (entry['versions'] as Map).keys.cast<String>().map(int.parse).toList()
+        ..sort();
+
   Future<RouteLibraryListing> list() => _locked((key) async {
     final cat = await _catalog(key);
     final routes = <RouteLibraryEntry>[];
     for (final e in (cat['routes'] as Map).entries) {
       final v = e.value as Map;
-      final versions =
-          (v['versions'] as Map).keys
-              .map((s) => int.parse(s as String))
-              .toList()
-            ..sort();
+      final versions = _versions(v);
       final recover = <int>[];
       var name = '';
       RouteProblem? problem;
@@ -704,13 +696,12 @@ class EncryptedRouteStore {
         throw const FormatException();
       }
       final f = File('${_routeDir(id).path}/${info['file']}');
-      if (await FileSystemEntity.type(f.path, followLinks: false) !=
-              FileSystemEntityType.file ||
-          await f.length() > 2 * 1024 * 1024 ||
-          _sha(await f.readAsBytes()) != info['sha']) {
-        throw const FormatException();
-      }
-      final value = await _unsealBytes(f, key, '$id/$version/media/$sha');
+      final value = await _unsealBytes(
+        f,
+        key,
+        '$id/$version/media/$sha',
+        expectedSha: info['sha'] as String,
+      );
       if (value.length != ref.bytes || _sha(value) != sha) {
         throw const FormatException();
       }
@@ -738,23 +729,10 @@ class EncryptedRouteStore {
   });
 
   /// Replay is read-only: it never archives a newly observed camera frame.
-  Future<List<int>> readMedia(String id, int version, String sha) =>
-      _locked((key) async {
-        final cat = await _catalog(key);
-        final entry = cat['routes'][id] as Map?;
-        if (entry == null) throw const RouteStoreFailure(RouteProblem.notFound);
-        final snapshot = await _read(id, version, entry, key);
-        final ref = _references(snapshot.document)[sha];
-        if (ref == null) throw const RouteStoreFailure(RouteProblem.notFound);
-        return _readBlob(
-          id,
-          version,
-          sha,
-          ref,
-          entry['versions']['$version']['media'][sha] as Map,
-          key,
-        );
-      });
+  Future<List<int>> readMedia(String id, int version, String sha) async {
+    final media = await readMediaBatch(id, version, hashes: {sha});
+    return Uint8List.fromList(media[sha]!);
+  }
 
   Future<void> _validateImage(List<int> bytes, int width, int height) async {
     if (bytes.length < 4 ||
@@ -1015,12 +993,7 @@ class EncryptedRouteStore {
         if (entry['active'] != null) entry['active'] as int,
         if (entry['draft'] != null) entry['draft'] as int,
       };
-      final versions =
-          (entry['versions'] as Map).keys
-              .map((s) => int.parse(s as String))
-              .toList()
-            ..sort((a, b) => b.compareTo(a));
-      for (final version in versions) {
+      for (final version in _versions(entry).reversed) {
         if (version == entry['active']) continue;
         try {
           final s = await _read(e.key as String, version, entry, key);
