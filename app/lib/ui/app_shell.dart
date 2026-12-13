@@ -177,7 +177,11 @@ class _AppShellState extends State<AppShell> {
     _select(AppSection.navigation);
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => MallPage(settings: widget.settings, initialPlan: plan),
+        builder: (_) => MallPage(
+          settings: widget.settings,
+          initialPlan: plan,
+          fromOutdoor: true,
+        ),
       ),
     );
   }

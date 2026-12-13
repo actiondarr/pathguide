@@ -51,6 +51,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   late MallCue _displayCue;
   late Timer _timer;
   bool _helpOpen = false;
+  Future<bool>? _helpStop;
   bool _polling = false, _wasRunning = false, _ending = false, _saving = false;
   String? _walkingStatus, _unsavedClosure;
   int _speechEpoch = 0;
@@ -190,7 +191,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     if (!_camera.running) {
       unawaited(
         _say(
-          mallCameraStatus(settings, _camera.status) ?? _message(_displayCue),
+          _camera.status == RouteCaptureStatus.paused
+              ? _pausedHint
+              : mallCameraStatus(settings, _camera.status) ??
+                    _message(_displayCue),
         ),
       );
       return;
@@ -209,7 +213,34 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     unawaited(_speaker.stop());
     _navigation.cameraPaused();
     _refresh();
-    unawaited(_camera.stop(reason: RouteCaptureStatus.paused));
+    _helpStop = _camera.stop(reason: RouteCaptureStatus.paused);
+  }
+
+  String get _pausedHint => t(
+    '相機已暫停。請停低，按「開相機辨認位置」重新核對位置同面向。',
+    'Camera paused. Stop and tap “Start camera to check position” to verify your position and facing.',
+  );
+
+  void _closeHelp() {
+    _helpOpen = false;
+    final ticket = _speechEpoch;
+    final stopped = _helpStop;
+    _helpStop = null;
+    // Let the underlying route regain focus and wait for the camera stop
+    // acknowledgement. A newer interaction supersedes this announcement.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await stopped;
+      if (!mounted ||
+          _ending ||
+          _helpOpen ||
+          _camera.running ||
+          ticket != _speechEpoch ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      _repeatGuidance();
+    });
   }
 
   Future<void> _say(String text) async {
@@ -417,7 +448,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
             if (!_ending)
               NavigationHelpButton(
                 pause: _pauseForHelp,
-                onClose: () => _helpOpen = false,
+                onClose: _closeHelp,
                 resumeHint: '關閉求助後，按「開相機辨認位置」重新核對位置同面向。',
               ),
           ],

@@ -37,6 +37,56 @@ void approach(fixture.Services gps) {
 }
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+      'unplanned indoor transfer in ${language.name} distinguishes empty, usable and manual entry',
+      (tester) async {
+        final english = language == AppLanguage.english;
+        final settings = AppSettings.memory(language: language);
+        addTearDown(settings.dispose);
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('mall-unplanned-'),
+        ))!;
+        addTearDown(() => root.delete(recursive: true));
+        final store = (await tester.runAsync(
+          () => MallStore.open(root: root, vault: TestVault()),
+        ))!;
+        Future<void> open(bool fromOutdoor) => tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            home: MallPage(
+              settings: settings,
+              fromOutdoor: fromOutdoor,
+              openStore: () async => store,
+            ),
+          ),
+        );
+        final notice = find.textContaining(
+          english ? 'Outdoor guidance ended' : '戶外導航已結束',
+        );
+        await open(true);
+        await waitFor(tester, notice);
+        final empty = tester.getSemantics(notice);
+        expect(empty.flagsCollection.isLiveRegion, isTrue);
+        expect(
+          empty.label,
+          contains(english ? 'No usable mall map' : '未有可用商場路網'),
+        );
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => store.saveRecording(MallFork().recording));
+        await open(true);
+        await waitFor(tester, find.text('測試商場'));
+        final available = tester.getSemantics(notice);
+        expect(available.flagsCollection.isLiveRegion, isTrue);
+        expect(available.label, contains(english ? 'Choose a mall' : '請揀商場'));
+        expect(find.byType(MallGuidancePage), findsNothing);
+        await open(false);
+        await waitFor(tester, find.text('測試商場'));
+        expect(notice, findsNothing);
+      },
+    );
+  }
+
   testWidgets(
     'plan and recheck an indoor route without starting guidance or opening a camera',
     (tester) async {
@@ -85,6 +135,7 @@ void main() {
           home: MallPage(
             settings: settings,
             initialPlan: plan,
+            fromOutdoor: true,
             openStore: () async => store,
           ),
         ),

@@ -8,6 +8,7 @@ import '../settings/app_settings.dart';
 import 'mall_camera.dart';
 import 'mall_entrance_alignment.dart';
 import 'mall_map.dart';
+import 'mall_record_dialogs.dart';
 import 'mall_recording.dart';
 import 'mall_store.dart';
 import 'mall_widgets.dart';
@@ -29,21 +30,6 @@ class MallRecordPage extends StatefulWidget {
   @override
   State<MallRecordPage> createState() => _MallRecordPageState();
 }
-
-enum _PointKind { start, waypoint, door }
-
-const _directionButtons = [
-  (MallDirection.left, '左', 'Left'),
-  (MallDirection.straight, '直行', 'Straight'),
-  (MallDirection.right, '右', 'Right'),
-];
-
-typedef _PointEntry = ({
-  String name,
-  String? existingNodeId,
-  MallDirection facing,
-  MallDoorDetails? door,
-});
 
 class _MallRecordPageState extends State<MallRecordPage> {
   late final _camera = MallCamera()..addListener(_changed);
@@ -116,13 +102,13 @@ class _MallRecordPageState extends State<MallRecordPage> {
     }
   }
 
-  Future<void> _point(_PointKind kind) async {
+  Future<void> _point(MallPointKind kind) async {
     if (_busy || !_camera.running) return;
     MallCapture? captured;
     await _act(() async {
       final image = await _takePhoto(text: true);
       if (image == null || !mounted) return;
-      if (kind == _PointKind.door) {
+      if (kind == MallPointKind.door) {
         final layout = await MallEntranceAlignment.decode(image.frame.bytes);
         if (!mounted || !_camera.running || !draft.hasApproach) return;
         if (!layout.matches(layout)) {
@@ -137,37 +123,25 @@ class _MallRecordPageState extends State<MallRecordPage> {
     });
     final image = captured;
     if (!mounted || image == null) return;
-    final values = await showDialog<_PointEntry>(
+    final values = await showDialog<MallPointEntry>(
       context: context,
-      builder: (context) => _PointDialog(
+      builder: (context) => MallPointDialog(
         settings: settings,
         kind: kind,
-        draft: draft,
+        nodes: draft.floorNodes.toList(),
+        shops: draft.floorShops.toList(),
         photoLabels: image.recognizedLabels,
-        nearbySignLabels: kind == _PointKind.door
+        nearbySignLabels: kind == MallPointKind.door
             ? draft.currentPassageSignLabels.toSet().toList()
             : const [],
       ),
     );
     if (!mounted || values == null) return;
     await _act(() async {
-      if (kind == _PointKind.start) {
+      if (kind == MallPointKind.start) {
         draft.recordStart(
           name: values.name,
-          facing: switch (values.facing) {
-            MallDirection.left => t(
-              '拍攝方向左邊',
-              'Left of the photographed direction',
-            ),
-            MallDirection.straight => t(
-              '沿拍攝方向',
-              'Along the photographed direction',
-            ),
-            MallDirection.right => t(
-              '拍攝方向右邊',
-              'Right of the photographed direction',
-            ),
-          },
+          facing: mallStartFacing(settings, values.facing),
           capture: image,
           existingNodeId: values.existingNodeId,
         );
@@ -265,7 +239,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
     bool duringRecording = false,
   }) => showDialog<String>(
     context: context,
-    builder: (_) => _SignNameDialog(
+    builder: (_) => MallSignNameDialog(
       settings: settings,
       sign: sign,
       duringRecording: duringRecording,
@@ -289,7 +263,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
         ),
         children: [
           for (final edge in draft.connectionsToVerify)
-            for (final (direction, _, _) in _directionButtons)
+            for (final (direction, _, _) in mallDirectionButtons)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, (edge.id, direction)),
                 child: Text(
@@ -346,7 +320,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
       if (direction == null) ...[
         if (incoming != null)
           ('由已錄位置繼續', 'Continue from a recorded position', _continueFrom),
-        ('加起點', 'Add starting point', () => _point(_PointKind.start)),
+        ('加起點', 'Add starting point', () => _point(MallPointKind.start)),
       ],
     ];
     final choice = await showDialog<FutureOr<void> Function()>(
@@ -386,7 +360,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
   Widget _chooseDirection() => Row(
     spacing: 8,
     children: [
-      for (final (direction, zh, en) in _directionButtons)
+      for (final (direction, zh, en) in mallDirectionButtons)
         Expanded(
           child: OutlinedButton(
             onPressed: _busy
@@ -419,7 +393,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
           _button(
             '拍起點',
             'Photograph start',
-            () => _point(_PointKind.start),
+            () => _point(MallPointKind.start),
             filled: true,
           ),
         ];
@@ -464,7 +438,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
                 child: _button(
                   '拍分叉',
                   'Photograph junction',
-                  () => _point(_PointKind.waypoint),
+                  () => _point(MallPointKind.waypoint),
                   filled: true,
                 ),
               ),
@@ -472,7 +446,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
                 child: _button(
                   '拍店門',
                   'Photograph entrance',
-                  () => _point(_PointKind.door),
+                  () => _point(MallPointKind.door),
                   filled: true,
                 ),
               ),
@@ -656,369 +630,5 @@ class _MallRecordPageState extends State<MallRecordPage> {
         ),
       ),
     ),
-  );
-}
-
-class _PointDialog extends StatefulWidget {
-  const _PointDialog({
-    required this.settings,
-    required this.kind,
-    required this.draft,
-    required this.photoLabels,
-    required this.nearbySignLabels,
-  });
-  final AppSettings settings;
-  final _PointKind kind;
-  final MallRecording draft;
-  final List<String> photoLabels, nearbySignLabels;
-  @override
-  State<_PointDialog> createState() => _PointDialogState();
-}
-
-class _PointDialogState extends State<_PointDialog> {
-  final _form = GlobalKey<FormState>();
-  late final _name = TextEditingController(
-    text: widget.photoLabels.firstOrNull,
-  );
-  final _detail = TextEditingController();
-  final _aliases = TextEditingController();
-  static const _new = 'new';
-  String _node = _new, _shop = _new;
-  MallDirection _facing = MallDirection.straight;
-  MallSide? _side;
-  bool get _start => widget.kind == _PointKind.start;
-  bool get _door => widget.kind == _PointKind.door;
-  String t(String zh, String en) => mallText(widget.settings, zh, en);
-
-  @override
-  void dispose() {
-    for (final controller in [_name, _detail, _aliases]) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  Widget _field(
-    TextEditingController controller,
-    String label, {
-    bool required = true,
-    String? hint,
-  }) => TextFormField(
-    controller: controller,
-    decoration: InputDecoration(labelText: label, hintText: hint),
-    maxLength: 120,
-    validator: (value) => required && !MallMap.validLabel(value!.trim())
-        ? t('請填寫', 'Required')
-        : null,
-  );
-
-  void _submit() {
-    if (!_form.currentState!.validate()) return;
-    final name = _name.text.trim();
-    Navigator.pop(context, (
-      name: name,
-      facing: _facing,
-      existingNodeId: _node == _new ? null : _node,
-      door: !_door
-          ? null
-          : MallDoorDetails(
-              name: name,
-              side: _side!,
-              detail: _detail.text.trim(),
-              aliases: _aliases.text
-                  .split(RegExp('[,，、]'))
-                  .map((value) => value.trim())
-                  .where((value) => value.isNotEmpty)
-                  .toSet()
-                  .toList(),
-              existingShopId: _shop == _new ? null : _shop,
-            ),
-    ));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final nodes = widget.draft.floorNodes;
-    final shops = widget.draft.floorShops;
-    return AlertDialog(
-      title: Text(switch (widget.kind) {
-        _PointKind.start => t('確認起點', 'Confirm starting point'),
-        _PointKind.waypoint => t('確認分叉', 'Confirm junction'),
-        _PointKind.door => t('確認店名同入口', 'Confirm shop name and entrance'),
-      }),
-      scrollable: true,
-      content: Form(
-        key: _form,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (nodes.isNotEmpty)
-              DropdownButtonFormField<String>(
-                initialValue: _node,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: t('位置', 'Position')),
-                items: [
-                  DropdownMenuItem(
-                    value: _new,
-                    child: Text(t('新位置', 'New position')),
-                  ),
-                  for (final node in nodes)
-                    DropdownMenuItem(value: node.id, child: Text(node.name)),
-                ],
-                onChanged: (value) => setState(() => _node = value!),
-              ),
-            if (!_door && _node == _new) ...[
-              _PhotoNameOptions(
-                settings: widget.settings,
-                photoLabels: widget.photoLabels,
-                onSelected: (label) => _name.text = label,
-              ),
-              _field(
-                _name,
-                _start ? t('起點名稱', 'Start name') : t('位置名稱', 'Position name'),
-                hint: _start
-                    ? t('例如 A 入口內側', 'For example, inside entrance A')
-                    : null,
-              ),
-            ],
-            if (_start) ...[
-              Text(
-                t(
-                  '起點方向（以相片嘅拍攝方向為準）',
-                  'Starting direction relative to the photo',
-                ),
-              ),
-              const SizedBox(height: 8),
-              SegmentedButton<MallDirection>(
-                style: SegmentedButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                ),
-                showSelectedIcon: false,
-                segments: [
-                  for (final (direction, zh, en) in _directionButtons)
-                    ButtonSegment(
-                      value: direction,
-                      label: Text(
-                        t(zh, en),
-                        textAlign: TextAlign.center,
-                        semanticsLabel: mallDirection(
-                          widget.settings,
-                          direction,
-                        ),
-                      ),
-                    ),
-                ],
-                selected: {_facing},
-                onSelectionChanged: (value) =>
-                    setState(() => _facing = value.single),
-              ),
-            ],
-            if (_door) ...[
-              if (shops.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: _shop,
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: t('店舖', 'Shop')),
-                  items: [
-                    DropdownMenuItem(
-                      value: _new,
-                      child: Text(t('新店舖', 'New shop')),
-                    ),
-                    for (final shop in shops)
-                      DropdownMenuItem(
-                        value: shop.id,
-                        child: Text(
-                          shop.detail.isEmpty
-                              ? shop.name
-                              : '${shop.name} · ${shop.detail}',
-                        ),
-                      ),
-                  ],
-                  onChanged: (id) {
-                    final shop = shops
-                        .where((shop) => shop.id == id)
-                        .firstOrNull;
-                    setState(() {
-                      _shop = id!;
-                      _name.text =
-                          shop?.name ?? widget.photoLabels.firstOrNull ?? '';
-                      _detail.text = shop?.detail ?? '';
-                      _aliases.text = shop?.aliases.join(', ') ?? '';
-                    });
-                  },
-                ),
-              if (_shop == _new)
-                _PhotoNameOptions(
-                  settings: widget.settings,
-                  photoLabels: widget.photoLabels,
-                  nearbyLabels: widget.nearbySignLabels,
-                  isShopName: true,
-                  onSelected: (label) => _name.text = label,
-                ),
-              _field(_name, t('店名', 'Shop name')),
-              _field(
-                _detail,
-                t('舖號或附近路標', 'Unit or nearby landmark'),
-                required: false,
-              ),
-              _field(
-                _aliases,
-                t('別名，用逗號分隔', 'Aliases, separated by commas'),
-                required: false,
-              ),
-              DropdownButtonFormField<MallSide>(
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: t('行近時入口喺你邊一側', 'Entrance side as you approached'),
-                ),
-                items: [
-                  for (final side in MallSide.values)
-                    DropdownMenuItem(
-                      value: side,
-                      child: Text(mallSide(widget.settings, side)),
-                    ),
-                ],
-                onChanged: (value) => _side = value,
-                validator: (value) => value == null
-                    ? t('請揀入口一側', 'Choose the entrance side')
-                    : null,
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t('取消', 'Cancel')),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(t('確認記低', 'Confirm and record')),
-        ),
-      ],
-    );
-  }
-}
-
-class _PhotoNameOptions extends StatelessWidget {
-  const _PhotoNameOptions({
-    required this.settings,
-    required this.photoLabels,
-    required this.onSelected,
-    this.isShopName = false,
-    this.nearbyLabels = const [],
-  });
-
-  final AppSettings settings;
-  final List<String> photoLabels, nearbyLabels;
-  final ValueChanged<String> onSelected;
-  final bool isShopName;
-
-  @override
-  Widget build(BuildContext context) {
-    String t(String zh, String en) => mallText(settings, zh, en);
-    final alternatives = {...photoLabels.skip(1), ...nearbyLabels}
-      ..remove(photoLabels.firstOrNull);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          photoLabels.isEmpty
-              ? t(
-                  '相片未讀到文字，可以手動輸入。',
-                  'No text was read. You can enter a name manually.',
-                )
-              : t(
-                  '已填入相片讀到嘅文字，請核對。',
-                  'Check the name filled in from the photo.',
-                ),
-        ),
-        if (alternatives.isNotEmpty)
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final label in alternatives.take(4))
-                ActionChip(
-                  label: Text(
-                    isShopName
-                        ? t('用「$label」做店名', 'Use “$label” as shop name')
-                        : t('用「$label」做位置名稱', 'Use “$label” as position name'),
-                  ),
-                  onPressed: () => onSelected(label),
-                ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-class _SignNameDialog extends StatefulWidget {
-  const _SignNameDialog({
-    required this.settings,
-    required this.sign,
-    required this.duringRecording,
-  });
-  final AppSettings settings;
-  final MallSignDraft sign;
-  final bool duringRecording;
-  @override
-  State<_SignNameDialog> createState() => _SignNameDialogState();
-}
-
-class _SignNameDialogState extends State<_SignNameDialog> {
-  late final _value = TextEditingController(text: widget.sign.suggestion);
-  String t(String zh, String en) => mallText(widget.settings, zh, en);
-
-  @override
-  void dispose() {
-    _value.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(t('覆核店名', 'Review sign name')),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (widget.sign.confirmedName == null)
-          _PhotoNameOptions(
-            settings: widget.settings,
-            photoLabels: widget.sign.capture.recognizedLabels,
-            isShopName: true,
-            onSelected: (label) => setState(() => _value.text = label),
-          ),
-        TextField(
-          controller: _value,
-          maxLength: 120,
-          decoration: InputDecoration(labelText: t('店名', 'Shop name')),
-          onChanged: (_) => setState(() {}),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(
-          widget.duringRecording
-              ? t('稍後覆核', 'Review later')
-              : t('取消', 'Cancel'),
-        ),
-      ),
-      FilledButton(
-        onPressed: MallMap.validLabel(_value.text.trim())
-            ? () => Navigator.pop(context, _value.text.trim())
-            : null,
-        child: Text(t('採用店名', 'Use this name')),
-      ),
-    ],
   );
 }

@@ -25,6 +25,7 @@ class MallPage extends StatefulWidget {
     required this.settings,
     this.openStore,
     this.planning = false,
+    this.fromOutdoor = false,
     this.initialPlan,
     this.previewBuilder,
   });
@@ -32,6 +33,7 @@ class MallPage extends StatefulWidget {
   final AppSettings settings;
   final Future<MallStore> Function()? openStore;
   final bool planning;
+  final bool fromOutdoor;
   final MallPlan? initialPlan;
   final WidgetBuilder? previewBuilder;
 
@@ -42,6 +44,7 @@ class MallPage extends StatefulWidget {
 class _MallPageState extends State<MallPage> {
   late Future<(MallStore, List<RouteLibraryEntry>)> _library = _load();
   late MallPlan? _pending = widget.initialPlan;
+  late bool _handoffPending = widget.fromOutdoor;
   bool _opening = false;
   String? _notice;
   String t(String zh, String en) => mallText(widget.settings, zh, en);
@@ -103,6 +106,7 @@ class _MallPageState extends State<MallPage> {
         );
         return;
       }
+      _handoffPending = false;
       final selection = await Navigator.of(context).push<MallPlan>(
         MaterialPageRoute(
           builder: (_) => _MallSearchPage(
@@ -133,6 +137,17 @@ class _MallPageState extends State<MallPage> {
     }
   }
 
+  Widget _handoffNotice(String next) => Semantics(
+    liveRegion: true,
+    child: Text(
+      t(
+            '戶外導航已結束。室內導航未開始。',
+            'Outdoor guidance ended. Indoor guidance has not started. ',
+          ) +
+          next,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -154,7 +169,15 @@ class _MallPageState extends State<MallPage> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text(t('未能開啟本機商場路網。', 'Could not open local mall maps.')),
+                if (_handoffPending)
+                  _handoffNotice(
+                    t(
+                      '未能開啟本機商場路網。請重試或返回。',
+                      'Could not open local mall maps. Retry or go back.',
+                    ),
+                  )
+                else
+                  Text(t('未能開啟本機商場路網。', 'Could not open local mall maps.')),
                 OutlinedButton(
                   onPressed: _refreshLibrary,
                   child: Text(t('重試', 'Retry')),
@@ -163,6 +186,11 @@ class _MallPageState extends State<MallPage> {
             );
           }
           final (store, entries) = library;
+          // A valid preselection gets its own handoff notice on the search page.
+          final showHandoff =
+              _handoffPending &&
+              (widget.initialPlan == null || _notice != null);
+          final usable = entries.any((entry) => entry.problem == null);
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -173,9 +201,22 @@ class _MallPageState extends State<MallPage> {
                     'Check the outdoor destination and mall entrance yourself. Planning will not start the camera or change your outdoor destination.',
                   ),
                 ),
-              if (_notice != null)
+              if (showHandoff)
+                _handoffNotice(
+                  !usable
+                      ? t(
+                          '未有可用商場路網。請返回或請同行者錄路。',
+                          'No usable mall map. Go back or ask a companion to record a route.',
+                        )
+                      : _notice ??
+                            t(
+                              '請揀商場，再核對樓層、起點同面向。',
+                              'Choose a mall, then check the floor, start and facing.',
+                            ),
+                )
+              else if (_notice != null)
                 Semantics(liveRegion: true, child: Text(_notice!)),
-              if (entries.isEmpty)
+              if (entries.isEmpty && !showHandoff)
                 Text(t('呢部手機未有商場路網。', 'This phone has no mall maps yet.')),
               for (final entry in entries)
                 ListTile(

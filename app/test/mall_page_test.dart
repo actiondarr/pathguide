@@ -523,6 +523,8 @@ void main() {
   testWidgets(
     'camera replay reaches the guidance screen and announces only verified cues',
     (tester) async {
+      // The app only speaks the post-help hint in the foreground.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final fork = MallFork();
       final root = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('mall-guidance-ui-'),
@@ -681,9 +683,20 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('navigation-help')));
       await tester.pumpAndSettle();
       expect(find.text('求助，導航已暫停'), findsOneWidget);
+      final beforeClosingHelp = announcements.length;
+      final lastCamera = native.current;
       await tapLabel(tester, '關閉求助');
       await waitFor(tester, find.text('開相機辨認位置'));
       expect(find.text('再確認入口'), findsNothing);
+      expect(announcements.length, beforeClosingHelp + 1);
+      final resume = announcements.last;
+      expect(resume, contains('按「開相機辨認位置」'));
+      expect(resume, isNot(contains('右轉')));
+      await tapLabel(tester, '重聽下一步');
+      await tester.pumpAndSettle();
+      expect(announcements.length, beforeClosingHelp + 2);
+      expect(announcements.last, resume);
+      expect(native.current, same(lastCamera));
       await tapLabel(tester, '結束導航');
       await waitFor(tester, find.text('Enter guidance'));
     },
