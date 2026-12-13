@@ -1,27 +1,26 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pathguide/navigation/navigation_hub_page.dart';
+import 'package:pathguide/route_memory/cross_floor_contract.dart';
 import 'package:pathguide/route_memory/encrypted_route_store.dart';
-import 'package:pathguide/route_memory/recorded_route_controller.dart';
 import 'package:pathguide/route_memory/route_audio_note_dialog.dart';
-import 'package:pathguide/route_memory/route_journey_page.dart';
 import 'package:pathguide/route_memory/route_localizer.dart';
 import 'package:pathguide/route_memory/route_observation_source.dart';
 import 'package:pathguide/route_memory/route_package.dart';
-import 'package:pathguide/route_memory/cross_floor_contract.dart';
 import 'package:pathguide/settings/app_settings.dart';
 import 'package:pathguide/ui/app_theme.dart';
 
-import 'route_record_replay_test.dart' show Vault;
 import 'captured_route_store_test.dart' show capturedDocument, capturedMedia;
+import 'legacy/recorded_route_controller.dart';
+import 'legacy/route_journey_page.dart';
 import 'route_camera_fixture.dart';
+import 'route_record_replay_test.dart' show Vault;
 import 'support/route_audio_fixture.dart';
 
 void main() {

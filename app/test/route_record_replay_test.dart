@@ -1,17 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:crypto/crypto.dart';
-import 'package:pathguide/route_memory/encrypted_route_store.dart';
-import 'package:pathguide/route_memory/recorded_route_controller.dart';
 import 'package:pathguide/route_memory/cross_floor_contract.dart';
-import 'package:pathguide/route_memory/route_localizer.dart';
+import 'package:pathguide/route_memory/encrypted_route_store.dart';
 import 'package:pathguide/route_memory/route_learning_store.dart';
-import 'package:pathguide/route_memory/route_package.dart';
+import 'package:pathguide/route_memory/route_localizer.dart';
 import 'package:pathguide/route_memory/route_observation_source.dart';
+import 'package:pathguide/route_memory/route_package.dart';
 
+import 'legacy/recorded_route_controller.dart';
 import 'route_camera_fixture.dart';
 import 'support/route_audio_fixture.dart';
 

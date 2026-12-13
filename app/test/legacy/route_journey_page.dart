@@ -3,20 +3,19 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:pathguide/outdoor_routes/outdoor_route_list.dart';
+import 'package:pathguide/route_memory/cross_floor_contract.dart';
+import 'package:pathguide/route_memory/encrypted_route_store.dart';
+import 'package:pathguide/route_memory/route_audio_note_dialog.dart';
+import 'package:pathguide/route_memory/route_learning_store.dart';
+import 'package:pathguide/route_memory/route_package.dart';
+import 'package:pathguide/settings/app_settings.dart';
+import 'package:pathguide/tts/flutter_tts_speaker.dart';
+import 'package:pathguide/ui/confirmation_dialog.dart';
+import 'package:pathguide/ui/screen_reader.dart';
 
-import '../ui/confirmation_dialog.dart';
-import '../ui/screen_reader.dart';
-import '../tts/flutter_tts_speaker.dart';
-import '../outdoor_routes/outdoor_route_list.dart';
-
-import '../settings/app_settings.dart';
-import 'cross_floor_contract.dart';
-import 'encrypted_route_store.dart';
 import 'recorded_route_controller.dart';
-import 'route_audio_note_dialog.dart';
 import 'route_learning_review_page.dart';
-import 'route_learning_store.dart';
-import 'route_package.dart';
 
 /// Product recording and replay. Merely opening the library never opens camera.
 class RouteJourneyPage extends StatefulWidget {
