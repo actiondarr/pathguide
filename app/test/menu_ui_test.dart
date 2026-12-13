@@ -15,6 +15,21 @@ import 'package:pathguide/ui/app_theme.dart';
 
 import 'support/fake_menu.dart';
 
+class _HeldMenuSpeaker extends MenuTestSpeaker {
+  final finished = Completer<void>();
+
+  @override
+  Future<void> speak(String text) {
+    utterances.add(text);
+    return finished.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (utterances.isNotEmpty && !finished.isCompleted) finished.complete();
+  }
+}
+
 void main() {
   const preview = String.fromEnvironment('PATHGUIDE_MENU_PREVIEWS');
   Future<void> capture(WidgetTester tester, String name) async {
@@ -91,6 +106,67 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('capture-menu')));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('all and named categories keep the right selection and results', (
+    tester,
+  ) async {
+    const lunch = '牛腩飯';
+    const drink = '絲襪奶茶';
+    final reader = FakeMenuReader()
+      ..document = const MenuDocument(
+        entries: [
+          MenuEntry(text: lunch, section: '午餐', page: 1, uncertain: false),
+          MenuEntry(text: drink, section: '飲品', page: 1, uncertain: false),
+        ],
+        original: '',
+        pages: 1,
+        truncated: false,
+      );
+    await open(tester, reader, MenuTestSpeaker());
+    await read(tester);
+    Finder chip(String label) => find.widgetWithText(ChoiceChip, label);
+    bool selected(String label) =>
+        tester.widget<ChoiceChip>(chip(label)).selected;
+    final results = find.textContaining('目前 2 項');
+    await tester.scrollUntilVisible(
+      chip('飲品'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(selected('全部'), isTrue);
+    expect(results, findsOneWidget);
+    await tester.tap(chip('飲品'));
+    await tester.pumpAndSettle();
+    expect(selected('飲品'), isTrue);
+    expect(selected('全部'), isFalse);
+    expect(find.textContaining('目前 1 項'), findsOneWidget);
+    await tester.tap(chip('全部'));
+    await tester.pumpAndSettle();
+    expect(selected('全部'), isTrue);
+    expect(results, findsOneWidget);
+  });
+
+  testWidgets('stop reading stays enabled during App playback', (tester) async {
+    final speaker = _HeldMenuSpeaker();
+    await open(tester, FakeMenuReader()..document = sampleMenu(), speaker);
+    await read(tester);
+    final stop = find.widgetWithText(OutlinedButton, '停止 App 朗讀');
+    expect(tester.widget<OutlinedButton>(stop).onPressed, isNull);
+    final voice = find.byKey(const ValueKey('voice-menu-search'));
+    await tester.scrollUntilVisible(
+      voice,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(voice);
+    await tester.pumpAndSettle();
+    expect(speaker.utterances.single, contains('牛腩飯'));
+    expect(tester.widget<OutlinedButton>(stop).onPressed, isNotNull);
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    expect(speaker.finished.isCompleted, isTrue);
+    expect(tester.widget<OutlinedButton>(stop).onPressed, isNull);
+  });
 
   testWidgets('large text keeps guided capture reachable on a small phone', (
     tester,

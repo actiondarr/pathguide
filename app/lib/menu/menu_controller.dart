@@ -134,34 +134,27 @@ class MenuReadingController extends ChangeNotifier {
         },
       );
       if (!_current(generation)) return null;
-      state = MenuState.result;
       if (response.outcome == MenuSpeechOutcome.cancelled) {
         partial = '';
-        message = '已取消收音。可用文字搜尋，或重新啟動語音搜尋。';
-        _notify();
+        _report(MenuState.result, '已取消收音。可用文字搜尋，或重新啟動語音搜尋。');
         return null;
       }
-      final text = response.text;
-      rawTranscript = text;
-      if (text.trim().isEmpty) {
-        message = '未收到可用語音，請重試或輸入菜式。';
-        voiceReadout = message;
-        _notify();
-        return null;
-      }
-      _setQuery(menuQueryFromSpeech(text));
-      message = '聽到：$text。搜尋：$query。';
-      voiceReadout = searchReadout;
-      _notify();
-      return query;
+      rawTranscript = response.text;
+      final hasSpeech = rawTranscript.trim().isNotEmpty;
+      if (hasSpeech) _setQuery(menuQueryFromSpeech(rawTranscript));
+      final summary = hasSpeech
+          ? '聽到：$rawTranscript。搜尋：$query。'
+          : '未收到可用語音，請重試或輸入菜式。';
+      voiceReadout = hasSpeech ? searchReadout : summary;
+      _report(MenuState.result, summary);
+      return hasSpeech ? query : null;
     } catch (e) {
       if (!_current(generation)) return null;
-      state = MenuState.result;
-      message = e is MenuFailure ? e.message : '語音輸入失敗，可用文字搜尋。';
+      final failure = e is MenuFailure ? e.message : '語音輸入失敗，可用文字搜尋。';
       final needsConsent =
           e is MenuFailure && e.code == 'offline_speech_unavailable';
-      if (!needsConsent) voiceReadout = message;
-      _notify();
+      if (!needsConsent) voiceReadout = failure;
+      _report(MenuState.result, failure);
       if (needsConsent) rethrow;
       return null;
     }

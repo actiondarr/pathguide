@@ -45,7 +45,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
       FlutterTtsSpeaker(speechRate: widget.settings.speechSpeed.rate);
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
-  bool _speaking = false, _outputBusy = false, _foreground = true;
+  bool _outputBusy = false, _foreground = true;
   int _speechGeneration = 0;
   String? _speechMessage;
   String? _pendingReadout;
@@ -89,7 +89,6 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
 
   Future<void> _stop() async {
     ++_speechGeneration;
-    _speaking = false;
     _outputBusy = false;
     try {
       await _speaker.stop();
@@ -129,8 +128,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
               ? null
               : '此裝置未提供粵語，正使用其他中文語音。';
         }
-        _speaking = true;
-        if (mounted) setState(() {});
+        _changed();
         await _speaker.speak(text);
       }
     } catch (_) {
@@ -139,7 +137,6 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
       }
     } finally {
       if (mounted && generation == _speechGeneration) {
-        _speaking = false;
         _outputBusy = false;
         setState(() {});
       }
@@ -417,8 +414,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.generalReading &&
-                  !_showMenu &&
+              if (reading &&
                   document != null &&
                   document.readingLines.isNotEmpty) ...[
                 FilledButton.icon(
@@ -446,7 +442,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                   child: AppText(_showMenu ? '返回文字結果' : '菜單查價'),
                 ),
               OutlinedButton.icon(
-                onPressed: _speaking || _outputBusy ? () => _stop() : null,
+                onPressed: _outputBusy ? _stop : null,
                 icon: const Icon(Icons.stop_circle_outlined),
                 label: const AppText('停止 App 朗讀'),
               ),
@@ -593,22 +589,16 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  ChoiceChip(
-                    label: const AppText('全部'),
-                    selected: _menu.section == null,
-                    onSelected: _menu.busy
-                        ? null
-                        : (_) => _menu.selectSection(null),
-                  ),
-                  ...document.sections.map(
-                    (s) => ChoiceChip(
-                      label: Text(s),
-                      selected: _menu.section == s,
+                  for (final section in [null, ...document.sections])
+                    ChoiceChip(
+                      label: section == null
+                          ? const AppText('全部')
+                          : Text(section),
+                      selected: _menu.section == section,
                       onSelected: _menu.busy
                           ? null
-                          : (_) => _menu.selectSection(s),
+                          : (_) => _menu.selectSection(section),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 12),
