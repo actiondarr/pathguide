@@ -105,6 +105,49 @@ void main() {
     return a;
   }
 
+  Detection at(int id, double x, double score) =>
+      Detection(id: id, score: score, cx: x, cy: .5, w: .12, h: .2);
+
+  test('同級先報中央並預留位置給其他類別，冷卻只計已讀區域', () async {
+    final frame = [
+      at(6, .15, .99),
+      at(6, .85, .98),
+      at(6, .5, .8),
+      at(7, .15, .9),
+      at(8, .85, .75),
+    ];
+    await announce(frame);
+    expect(speaker.spoken.single, '畫面中央，行人、畫面左邊，垃圾桶、畫面右邊，護柱');
+    await announce(frame);
+    expect(speaker.spoken.last, '畫面左邊，行人、畫面右邊，行人');
+  });
+
+  test('中央及類別多樣性不會搶先於更高優先級', () async {
+    await announce([
+      at(5, .5, .99),
+      at(6, .15, .75),
+      at(6, .85, .8),
+      at(7, .85, .9),
+    ]);
+    expect(speaker.spoken.single, '畫面右邊，垃圾桶、畫面右邊，行人、畫面左邊，行人');
+  });
+
+  test('無效高分不能遮蔽同區有效結果，跨區不重複報名稱', () async {
+    await announce([
+      at(7, .5, double.nan),
+      at(7, .5, 1.1),
+      at(7, .5, .8),
+      at(7, .32, .99),
+    ]);
+    expect(speaker.spoken.single, '畫面中央，垃圾桶');
+    expect(announcer.history.last.score, .8);
+  });
+
+  test('低分方位不能遮蔽達標的跨區名稱', () async {
+    await announce([at(7, .5, .4), at(7, .32, .91)]);
+    expect(speaker.spoken.single, '垃圾桶');
+  });
+
   test('首幀即播報', () async {
     final a = await announce(<Detection>[_det(_binP0Id)]);
     expect(a, isNotNull);

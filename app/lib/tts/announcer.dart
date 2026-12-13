@@ -3,6 +3,7 @@ import 'dart:async';
 import '../vision/detection.dart';
 import '../vision/labels.dart';
 import '../vision/frame_region.dart';
+import '../vision/result_summary.dart';
 
 /// Default speech confidence threshold, independently adjustable from drawing.
 /// 0.70 is a legacy default from the old bin model. It has not been calibrated
@@ -125,43 +126,57 @@ class Announcer {
   /// 处理一帧检测结果，决定是否播报。
   ///
   /// 返回值是**本帧实际发起播报**的那一条（没有则为 null）。
-  /// 判定顺序：类别可播报 -> 同类冷却 -> 全局冷却 -> 优先级裁决。
   Announcement? onFrame(List<Detection> detections, {bool force = false}) {
-    if (detections.isEmpty || _speaking) return null;
-
-    // 按分数取最高的若干个候选，再按播报优先级排序。
-    final candidates =
-        detections
-            .map((d) => (detection: d, label: labelOf(d.id)))
-            .where((c) => c.label != null && c.label!.announced)
-            .toList()
-          ..sort((a, b) {
-            final pa = _rank(a.label!);
-            final pb = _rank(b.label!);
-            if (pa != pb) return pa.compareTo(pb);
-            return b.detection.score.compareTo(a.detection.score);
-          });
+    if (maxLabelsPerAnnouncement <= 0 || detections.isEmpty || _speaking) {
+      return null;
+    }
 
     final now = _clock();
-    final selected = <({Detection detection, Label label})>[];
-    final seen = <(int, FrameRegion)>{};
-    for (final c in candidates) {
-      final label = c.label!;
-      final key = (label.id, FrameRegion.of(c.detection));
-      if (!seen.add(key)) continue;
-      final reason = _rejectReason(key, c.detection.score, now, force);
-      if (reason != null) {
-        _record(label, c.detection.score, '-', now, '跳過：$reason');
-        continue;
+    final candidates =
+        frameObjects(
+          detections,
+          minScore: minSpeakScore,
+          onRejected: (label, score) => _record(
+            label,
+            score,
+            '-',
+            now,
+            '跳過：分數 ${score.toStringAsFixed(2)} 無效或低於播報門檻 ${minSpeakScore.toStringAsFixed(2)}',
+          ),
+        )..removeWhere((c) {
+          final reason = _rejectReason((c.label.id, c.region), now, force);
+          if (reason == null) return false;
+          _record(c.label, c.score, '-', now, '跳過：$reason');
+          return true;
+        });
+
+    // Within one priority, pick each class's best region before repeats.
+    // Apply cooldown first so skipped regions remain eligible on later frames.
+    candidates.sort((a, b) {
+      if (a.region != b.region) {
+        if (a.region == FrameRegion.center) return -1;
+        if (b.region == FrameRegion.center) return 1;
       }
-      selected.add((detection: c.detection, label: label));
-      if (selected.length >= maxLabelsPerAnnouncement) break;
+      final score = b.score.compareTo(a.score);
+      if (score != 0) return score;
+      final id = a.label.id.compareTo(b.label.id);
+      return id != 0 ? id : a.region.index.compareTo(b.region.index);
+    });
+    final selected = <FrameObject>[];
+    for (final rank in [0, 1, 2]) {
+      final seen = <int>{};
+      final repeats = <FrameObject>[];
+      for (final c in candidates) {
+        if (_rank(c.label) != rank) continue;
+        (seen.add(c.label.id) ? selected : repeats).add(c);
+        if (selected.length == maxLabelsPerAnnouncement) break;
+      }
+      selected.addAll(repeats.take(maxLabelsPerAnnouncement - selected.length));
+      if (selected.length == maxLabelsPerAnnouncement) break;
     }
     if (selected.isEmpty) return null;
     final text = selected
-        .map(
-          (c) => '${FrameRegion.of(c.detection).zh}${announceTextFor(c.label)}',
-        )
+        .map((c) => '${c.region.zh}${announceTextFor(c.label)}')
         .join('、');
     final generation = _speechGeneration;
     _lastSpeech = _speak(text).then((delivered) {
@@ -169,13 +184,13 @@ class Announcer {
       final at = _clock();
       for (final c in selected) {
         if (delivered) {
-          _lastByRegion[(c.label.id, FrameRegion.of(c.detection))] = at;
+          _lastByRegion[(c.label.id, c.region)] = at;
           _lastByRegion[(c.label.id, FrameRegion.unknown)] = at;
           _lastAny = at;
         }
         _record(
           c.label,
-          c.detection.score,
+          c.score,
           text,
           at,
           !delivered
@@ -188,29 +203,14 @@ class Announcer {
     });
     return Announcement(
       label: selected.last.label,
-      score: selected.last.detection.score,
+      score: selected.last.score,
       text: text,
       at: now,
       reason: '待播報',
     );
   }
 
-  String? _rejectReason(
-    (int, FrameRegion) key,
-    double score,
-    DateTime now,
-    bool force,
-  ) {
-    // ★ 分数门槛先判，且**不受 force 影响**。
-    //
-    // 这一点是刻意的：`force` 的语义是「这次不要被冷却挡住」（演示与测试用），
-    // 属于**时机**问题；而分数门槛管的是「这个东西到底是不是真的」，
-    // 属于**正确性**问题。让 force 绕过它，等于给了一个「逢低分也照念」的后门，
-    // 而那正是要防的事。
-    if (!score.isFinite || score > 1 || score < minSpeakScore) {
-      return '分數 ${score.toStringAsFixed(2)} 低於播報門檻 '
-          '${minSpeakScore.toStringAsFixed(2)}';
-    }
+  String? _rejectReason((int, FrameRegion) key, DateTime now, bool force) {
     if (force) return null;
     final last = _lastByRegion[key];
     if (last != null && now.difference(last) < perClassCooldown) {

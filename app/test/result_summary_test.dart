@@ -10,7 +10,7 @@ void main() {
     Detection bin(double x) =>
         Detection(id: 7, score: .98, cx: x, cy: .5, w: .12, h: .3);
     expect(
-      resultSummary([bin(.85), bin(.15), bin(.17)], minScore: .7),
+      resultSummary([bin(.85), bin(.15), bin(.17), bin(.32)], minScore: .7),
       '辨識到：畫面左邊，垃圾桶、畫面右邊，垃圾桶',
     );
     for (final x in [.32, .99, double.nan]) {
