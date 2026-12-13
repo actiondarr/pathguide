@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,9 @@ import 'package:pathguide/vision/platform_vision.dart';
 import 'package:pathguide/vision/vision_source.dart';
 
 void main() {
+  late Directory models;
+  setUpAll(() => models = Directory.systemTemp.createTempSync('pg-vision-'));
+  tearDownAll(() => models.deleteSync(recursive: true));
   TestWidgetsFlutterBinding.ensureInitialized();
   const codec = StandardMethodCodec();
   final binding = TestDefaultBinaryMessengerBinding.instance;
@@ -26,8 +30,7 @@ void main() {
         }
         return switch (call.method) {
           'startPreview' => {'started': true},
-          'modelDir' => '/models',
-          'fileSize' => -1,
+          'modelDir' => models.path,
           'loadModel' => {'loaded': true, 'classes': 10, 'inputSize': 640},
           _ => null,
         };
@@ -44,7 +47,7 @@ void main() {
       await source.dispose();
       pending.complete(switch (phase) {
         'startPreview' => {'started': true},
-        'modelDir' => '/models',
+        'modelDir' => models.path,
         _ => {'loaded': true, 'classes': 10, 'inputSize': 640},
       });
       expect((await job).ok, isFalse);
@@ -57,9 +60,14 @@ void main() {
     });
   }
 
-  for (final nativeClasses in [9, 3, 10]) {
+  for (final (nativeClasses, size) in [
+    (9, 640),
+    (3, 640),
+    (10, 640),
+    (10, 320),
+  ]) {
     test(
-      'startup gates frames and validates native classes=$nativeClasses',
+      'startup gates frames and validates native classes=$nativeClasses size=$size',
       () async {
         final enteredLoad = Completer<void>();
         final loaded = Completer<Object?>();
@@ -71,9 +79,7 @@ void main() {
               case 'startPreview':
                 return {'started': true};
               case 'modelDir':
-                return '/models';
-              case 'fileSize':
-                return -1;
+                return models.path;
               case 'loadModel':
                 loadMaps.add((call.arguments as Map)['classIds']);
                 enteredLoad.complete();
@@ -135,10 +141,10 @@ void main() {
           loaded.complete({
             'loaded': true,
             'classes': nativeClasses,
-            'inputSize': 640,
+            'inputSize': size,
           });
           final status = await initializing;
-          expect(status.ok, nativeClasses != 3);
+          expect(status.ok, nativeClasses != 3 && size == 640);
           expect(source.isReady, status.ok);
           await emit();
           if (status.ok) {

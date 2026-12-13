@@ -17,6 +17,9 @@ import 'package:pathguide/ui/demo_page.dart';
 import 'package:pathguide/vision/vision_preview.dart';
 
 void main() {
+  late Directory models;
+  setUpAll(() => models = Directory.systemTemp.createTempSync('pg-vision-'));
+  tearDownAll(() => models.deleteSync(recursive: true));
   final testerBinding = TestWidgetsFlutterBinding.ensureInitialized();
   final visionCalls = <String>[];
   final loadedModels = <Map<Object?, Object?>>[];
@@ -106,8 +109,7 @@ void main() {
         }
         return switch (call.method) {
           'startPreview' => <String, Object>{'started': true},
-          'modelDir' => '/models',
-          'fileSize' => -1,
+          'modelDir' => models.path,
           'loadModel' => <String, Object>{
             'loaded': true,
             'classes':
@@ -155,11 +157,18 @@ void main() {
   Future<void> flushAsync(WidgetTester tester) async {
     // PlatformVision materializes the bundled model through multiple real async
     // hops. A plain fake-clock pump can observe the UI before that chain finishes.
-    for (var i = 0; i < 4; i++) {
+    bool verifyingModel() =>
+        visionCalls.lastIndexOf('modelDir') >
+            visionCalls.lastIndexOf('loadModel') &&
+        visionCalls.lastIndexOf('modelDir') >
+            visionCalls.lastIndexOf('release');
+    for (var i = 0; i < 4 || (i < 150 && verifyingModel()); i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
-      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(
+        i < 4 ? const Duration(milliseconds: 20) : Duration.zero,
+      );
     }
   }
 

@@ -14,6 +14,7 @@ import '../scene/live_scene_signal.dart';
 import 'platform_contract.dart';
 import 'model_class_map.dart';
 import 'model_manifest.dart';
+import 'model_cache.dart';
 import 'vision_source.dart';
 
 /// 模型在 **Flutter AssetBundle** 中的 key，与 pubspec.yaml 里声明的一致。
@@ -191,7 +192,7 @@ class PlatformVision implements VisionSource {
 
     // Load once with the declared mapping. An unmapped warm-up interpreter can
     // emit local indices (0/5) as legacy app IDs (entrance/railing).
-    final ok = await _loadModel(manifest.modelClassIds);
+    final ok = await _loadModel(manifest);
     if (_disposed) return cancelled;
     final mapping = ok
         ? resolveMapping(
@@ -200,11 +201,13 @@ class PlatformVision implements VisionSource {
           )
         : null;
     if (ok &&
-        (mapping == null || _modelClassCount != manifest.modelClassCount)) {
+        (mapping == null ||
+            _modelClassCount != manifest.modelClassCount ||
+            _inputSize != manifest.inputSize)) {
       return const VisionSourceStatus(
         ok: false,
         message: '模型與清單不符',
-        error: '模型類別數或映射不符，已停止輸出辨識結果。',
+        error: '模型尺寸、類別數或映射不符，已停止輸出辨識結果。',
       );
     }
     final mappingFinal = mapping;
@@ -325,20 +328,25 @@ class PlatformVision implements VisionSource {
   /// 列有该 key），所以改为：**Dart 用 rootBundle 读出字节 -> 写入应用私有
   /// 目录 -> 原生读文件**，彻底绕开 AssetManager 的路径歧义。
   ///
-  /// 代价：启动时多一次写盘。用「已存在且大小一致就跳过」避免重复写。
-  Future<bool> _loadModel(List<int> classIds) async {
+  /// Only a validated model may be paired with the manifest class IDs.
+  Future<bool> _loadModel(ModelManifest manifest) async {
+    final classIds = manifest.modelClassIds;
     _classIds = classIds;
-
-    // 非空类型：_materializeModelToDisk 失败时抛异常，不返回 null。
-    // 之前写成 `String?` 并在下面判 `filePath == null`，那条分支永远是死代码
-    // （分析器直接报了 unnecessary_null_comparison + dead_code）。
-    // 用非空类型把这个不可能状态从类型上排除掉。
     final String filePath;
     try {
-      filePath = await _materializeModelToDisk(modelAssetKey);
+      final dir = await _method.invokeMethod<String>(VisionMethods.modelDir);
+      if (dir == null || dir.isEmpty || _disposed) {
+        throw StateError('Model directory unavailable');
+      }
+      filePath = await prepareVisionModel(
+        directory: dir,
+        assetKey: modelAssetKey,
+        manifest: manifest,
+        bundle: rootBundle,
+      );
     } catch (e) {
       _loaded = false;
-      _loadError = '把模型寫入應用目錄失敗：${e.runtimeType}: $e';
+      _loadError = '模型檔案核對或儲存失敗：${e.runtimeType}';
       return false;
     }
 
@@ -366,38 +374,6 @@ class PlatformVision implements VisionSource {
       _loadError = '目前平台尚未實現視覺插件（iOS 待補，見環境文檔 §6.4）';
       return false;
     }
-  }
-
-  Future<String> _materializeModelToDisk(String assetKey) async {
-    final dir = await _method.invokeMethod<String>(VisionMethods.modelDir);
-    if (dir == null || dir.isEmpty) {
-      throw StateError('原生未返回可寫的模型目錄');
-    }
-    final data = await rootBundle.load(assetKey);
-    final bytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
-
-    final target = '$dir/${assetKey.split('/').last}';
-    // 已存在且大小一致就跳过写盘：模型约 10 MB，每次启动都写没必要。
-    //
-    // 注意类型：原生返回 kotlin Long，平台通道映射成 Dart int。
-    // 泛型若写死 <int> 而原生返回别的整数类型，会**静默得到 null**，
-    // 于是每次启动都重写——所以要显式处理 null 并把类型放宽。
-    final Object? existingRaw = await _method.invokeMethod<Object?>(
-      VisionMethods.fileSize,
-      <String, Object>{VisionKeys.path: target},
-    );
-    final existing = existingRaw is num ? existingRaw.toInt() : -1;
-    if (existing == bytes.length) {
-      return target;
-    }
-    await _method.invokeMethod<void>(VisionMethods.writeFile, <String, Object>{
-      VisionKeys.path: target,
-      VisionKeys.bytes: bytes,
-    });
-    return target;
   }
 
   @override
