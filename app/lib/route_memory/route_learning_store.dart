@@ -3,11 +3,12 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 
 import 'encrypted_route_store.dart';
 import 'route_file_policy.dart';
+import 'route_store_files.dart';
+import 'route_token.dart';
 
 /// Local evidence only. Verification does not authorize training or alter routes.
 enum LearningReview { pending, verified, needsInformation, rejected }
@@ -15,15 +16,6 @@ enum LearningReview { pending, verified, needsInformation, rejected }
 class LearningStoreFailure implements Exception {
   const LearningStoreFailure(this.code);
   final String code;
-}
-
-class _LearningActor {
-  Future<void> tail = Future.value();
-  Future<T> run<T>(Future<T> Function() action) {
-    final next = tail.then((_) => action());
-    tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return next;
-  }
 }
 
 /// One main-isolate owner; path-scoped serialization plus a process lock.
@@ -35,25 +27,21 @@ class RouteLearningStore {
     this.policy,
     this.clock,
     this.checkpoint,
-  ) : _actor = _actors.putIfAbsent(directory.path, _LearningActor.new);
-  static final Map<String, _LearningActor> _actors = {};
+  ) : _actor = _actors.putIfAbsent(directory.path, RouteStoreQueue.new);
+  static final Map<String, RouteStoreQueue> _actors = {};
   final Directory directory;
   final RouteKeyVault vault;
   final RouteFilePolicy? policy;
+  late final _files = RouteStoreFiles(policy);
   final DateTime Function() clock;
   final Future<void> Function()? checkpoint;
-  final _LearningActor _actor;
+  final RouteStoreQueue _actor;
   final _cipher = AesGcm.with256bits();
   int _epoch = 0;
   static const retention = Duration(days: 7);
   static const maxCandidates = 48, maxPerRoute = 24, maxPerTrip = 12;
   static const diskLimit = 64 * 1024 * 1024;
   static final _id = RegExp(r'^[a-zA-Z0-9_-]{1,120}$');
-  static String _random() => List.generate(
-    16,
-    (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
-  static String _sha(List<int> value) => sha256.convert(value).toString();
   File get _catalog => File('${directory.path}/catalog.enc');
   void cancelPending() => _epoch++;
 
@@ -128,15 +116,11 @@ class RouteLearningStore {
   Future<Map<String, dynamic>> _read(
     File file,
     SecretKey key,
-    String aad,
-  ) async {
+    String aad, {
+    String? expectedSha,
+  }) async {
     try {
-      if (await FileSystemEntity.type(file.path, followLinks: false) !=
-              FileSystemEntityType.file ||
-          await file.length() > 2 * 1024 * 1024) {
-        _fail('corrupt');
-      }
-      final bytes = await file.readAsBytes();
+      final bytes = await _files.read(file, expectedSha: expectedSha);
       final plain = await _cipher.decrypt(
         SecretBox.fromConcatenation(bytes, nonceLength: 12, macLength: 16),
         secretKey: key,
@@ -179,22 +163,6 @@ class RouteLearningStore {
     return value;
   }
 
-  Future<void> _write(File file, List<int> bytes) async {
-    if (policy != null) {
-      await policy!.write(file, bytes);
-    } else {
-      await file.writeAsBytes(bytes, flush: true);
-    }
-  }
-
-  Future<void> _move(File from, String to) async {
-    if (policy != null) {
-      await policy!.rename(from, to);
-    } else {
-      await from.rename(to);
-    }
-  }
-
   Future<void> _commit(
     Map<String, dynamic> cat,
     SecretKey key,
@@ -203,12 +171,12 @@ class RouteLearningStore {
   }) async {
     final bytes = await _seal(cat, key, 'catalog');
     if (bytes.length > 256 * 1024) _fail('capacity');
-    final temp = File('${directory.path}/${_random()}.tmp');
-    await _write(temp, bytes);
+    final temp = File('${directory.path}/${newRouteToken()}.tmp');
+    await _files.write(temp, bytes);
     try {
       await checkpoint?.call();
       if (epoch != _epoch || isCurrent?.call() == false) _fail('cancelled');
-      await _move(temp, _catalog.path);
+      await _files.rename(temp, _catalog.path);
     } finally {
       if (await temp.exists()) await temp.delete();
     }
@@ -233,16 +201,12 @@ class RouteLearningStore {
   }) async {
     final records = cat['records'] as Map;
     final old = records[id] as Map?;
-    final folder = _sha(utf8.encode(data['route'] as String));
+    final folder = routeSha256(utf8.encode(data['route'] as String));
     final dir = Directory('${directory.path}/$folder');
     if (!await dir.exists()) {
-      if (policy != null) {
-        await policy!.createDirectory(dir);
-      } else {
-        await dir.create();
-      }
+      await _files.createDirectory(dir);
     }
-    final path = '$folder/${_random()}.enc';
+    final path = '$folder/${newRouteToken()}.enc';
     final sealed = await _seal(data, key, 'record/$id');
     if (sealed.length > 2 * 1024 * 1024 ||
         await _diskBytes() + sealed.length + 512 * 1024 > diskLimit) {
@@ -250,11 +214,11 @@ class RouteLearningStore {
     }
     final temp = File('${directory.path}/$path.tmp');
     final file = File('${directory.path}/$path');
-    await _write(temp, sealed);
-    await _move(temp, file.path);
+    await _files.write(temp, sealed);
+    await _files.rename(temp, file.path);
     records[id] = {
       'file': path,
-      'sha': _sha(sealed),
+      'sha': routeSha256(sealed),
       'revision': data['revision'],
       'route': data['route'],
       'trip': data['trip'],
@@ -326,7 +290,7 @@ class RouteLearningStore {
         records.values.where((m) => m['trip'] == tripId).length >= maxPerTrip) {
       _fail('capacity');
     }
-    final imageSha = _sha(jpeg);
+    final imageSha = routeSha256(jpeg);
     for (final id in records.keys) {
       final m = records[id] as Map;
       if (m['trip'] == tripId) {
@@ -338,7 +302,7 @@ class RouteLearningStore {
         }
       }
     }
-    final id = _random(), now = clock().toUtc();
+    final id = newRouteToken(), now = clock().toUtc();
     await _saveRecord(
       cat,
       id,
@@ -357,7 +321,7 @@ class RouteLearningStore {
         'created': now.millisecondsSinceEpoch,
         'expires': now.add(retention).millisecondsSinceEpoch,
         'imageSha': imageSha,
-        'featureSha': _sha(feature),
+        'featureSha': routeSha256(feature),
         'jpeg': base64Encode(jpeg),
         'feature': base64Encode(feature),
         'revision': 0,
@@ -382,21 +346,18 @@ class RouteLearningStore {
       _fail('expired');
     }
     final file = File('${directory.path}/${m['file']}');
-    if (await FileSystemEntity.type(file.path, followLinks: false) !=
-            FileSystemEntityType.file ||
-        await file.length() > 2 * 1024 * 1024) {
-      _fail('corrupt');
-    }
-    if (_sha(await file.readAsBytes()) != m['sha']) _fail('corrupt');
-    final data = await _read(file, key, 'record/$id');
+    final sha = m['sha'];
+    if (sha is! String) _fail('corrupt');
+    final data = await _read(file, key, 'record/$id', expectedSha: sha);
     if (data['id'] != id ||
         data['revision'] != m['revision'] ||
         data['route'] != m['route'] ||
         data['trip'] != m['trip'] ||
         data['expires'] != m['expires'] ||
         data['state'] != m['state'] ||
-        _sha(base64Decode(data['jpeg'] as String)) != data['imageSha'] ||
-        _sha(base64Decode(data['feature'] as String)) != data['featureSha']) {
+        routeSha256(base64Decode(data['jpeg'] as String)) != data['imageSha'] ||
+        routeSha256(base64Decode(data['feature'] as String)) !=
+            data['featureSha']) {
       _fail('corrupt');
     }
     return data;
