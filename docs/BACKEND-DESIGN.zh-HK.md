@@ -17,7 +17,7 @@
 | Android 步行代理 | `computeWalkingRoute` 有程式，部署與真機待核。iPhone 戶外路線由 MapKit 處理。 |
 | 訓練與模型交付 | iPhone 開發分支接通本機路標候選儲存及人工覆核。雲端快照、排程、GPU worker、registry 及私人更新未接。 |
 
-遠端 Functions 入口見 [index.js](../backend/functions/index.js)。12月15日開發對話另記共用 AI／analyzeMenu 改動，遠端未核實同步；勿以舊 export 數量或歷史部署推定現況。
+遠端 Functions 入口見 [index.js](../backend/functions/index.js)。共用 AI／analyzeMenu 的雲端版本見下文，不等同遠端開發分支的原始碼或使用者已安裝版本。
 
 <a id="data-contracts"></a>
 
@@ -25,7 +25,9 @@
 
 帳號 UID 來自核實的 Firebase token。照片及場景 callable 另核 App Check、`expectedUid`、有效帳號及刪除 guard。本人 profile 與聯絡資料各有存取規則。訪客可用本機辨識及本機錄路。雲端描述、照片回報、訓練及路線同步各自按用途授權。 [Firestore 規則](../backend/firestore.rules) · [Storage 規則](../backend/storage.rules)
 
-**AI 智能閱讀及共用 AI 契約（設計／本機待核）：** 只按當次用途於明確提交時送必要圖片、自由問題及上下文至已授權共用 AI。拍攝或語音輸入本身不傳圖；適用雲端告知及同意在提交前提供，與照片回報及訓練分開。服務端管理 provider、憑證、限額及請求身份。提供完整閱讀、自由問答及可核對原文依據，保留可信本機 OCR 原文及離線朗讀，不保證離線 AI 問答。遠端仍為本機 OCR；本機 analyzeMenu 及共用 AI 的部署版本、實際 limits、測試與資料保留待核，不以舊數值當現行契約。
+**AI 智能閱讀及共用 AI 契約：** v4／v5 只於使用者主動提交時傳一張 JPEG、用途及本次問題（全文朗讀無問題）；不傳 OCR、原始錄音或對話歷史。新版箭嘴的介面規格與現行確認差異見[前端](FRONTEND-DESIGN.zh-HK.md#current-state)。照片回報、訓練等其他用途的授權獨立處理；服務端管理憑證、權限、限額及請求身份。離線後備只讀本機 OCR，不提供離線自由問答或查價。
+
+**雲端及本機快照（2026-12-15 約 11:00 香港時間）**：Firebase 私人試驗 `analyzemenu-00004-lis` 的 v4 問答為 512 輸出 tokens；v5 完整朗讀為 4096 輸出 tokens。v4 問答放寬至 4096 的候選仍未部署。部署記錄不代表安裝或真機通過。取消完整朗讀確認是 App 規格改動，並非雲端版本或權限變更。
 
 不得自動加入訓練。重拍、換相、離頁或取消作廢舊結果及朗讀；驗身份、App Check、權限、逾時、用量、拒答、完整結構、引用、遲回覆、帳號切換、私隱及保留。供應商保留政策須另核，不為格式問題取消安全 guard。
 
