@@ -1,6 +1,6 @@
 # 領路通 PathGuide 後端與資料契約
 
-場景服務核對日期為 2026 年 11 月 27 日。使用操作見[前端](FRONTEND-DESIGN.zh-HK.md)，類別、品質門檻及訓練證據見[資料與模型](DATASET-REVIEW.zh-HK.md)。
+2026-12-15 規格整理；遠端基準 `3b5a0246`。服務部署、帳本及最新本機開發分別核實。[前端](FRONTEND-DESIGN.zh-HK.md) · [模型](DATASET-REVIEW.zh-HK.md)。
 
 <a id="service-scope"></a>
 <a id="service-state"></a>
@@ -12,12 +12,12 @@
 |---|---|
 | 帳號與私人聯絡 | 已接 Firebase Google 登入、本人 profile、選填聯絡人及帳號刪除流程。其他登入方式待接。 |
 | 照片提交與覆核 | 客戶端與提交／清理 Functions 已有程式。七個問題／覆核 callable 及工作台已有本機合成驗證。照片上傳及覆核預設關閉，最後部署紀錄未涵蓋兩組服務。 |
-| 場景描述 | 最近紀錄為 Firebase `pathguide-dev` 的 `describeScene` 部署，Qwen 端點為新加坡。已核對服務為 ACTIVE，私人試驗沿原帳本重開，香港時間 2026 年 12 月 2 日 03:17:29 到期。[場景許可紀錄](../verification/scene-access-renewal-20261127.json) |
+| 場景描述 | 11月27日歷史部署及許可證據；該窗口12月2日到期，現行部署／許可需只讀核實，不自動續期。[證據](../verification/scene-access-renewal-20261127.json) |
 | 室內錄路 | 同層商場路網已接 iPhone 開發分支，資料留在手機。場地及讀屏驗收待做。雲端同步與私人模型未接。舊版固定路線的路標類型及方向已有 `1.11.0+29` 裝機證據。 |
 | Android 步行代理 | `computeWalkingRoute` 有程式，部署與真機待核。iPhone 戶外路線由 MapKit 處理。 |
 | 訓練與模型交付 | iPhone 開發分支接通本機路標候選儲存及人工覆核。雲端快照、排程、GPU worker、registry 及私人更新未接。 |
 
-現行 Functions 在工作區合計 16 個 export，其中包含七個工作區內的覆核 callable。 [Functions 入口](../backend/functions/index.js) · [照片開發紀錄](../verification/baselines/2026-10-23.phase4-verification.json) · [場景部署及許可](../verification/scene-100-five-days-20261109.json) · [手機交付收據](../verification/release-receipts/app-1.11.0+29.json)
+遠端 Functions 入口見 [index.js](../backend/functions/index.js)。共用 AI／analyzeMenu 的雲端版本見下文，不等同遠端開發分支的原始碼或使用者已安裝版本。
 
 <a id="data-contracts"></a>
 
@@ -25,7 +25,11 @@
 
 帳號 UID 來自核實的 Firebase token。照片及場景 callable 另核 App Check、`expectedUid`、有效帳號及刪除 guard。本人 profile 與聯絡資料各有存取規則。訪客可用本機辨識及本機錄路。雲端描述、照片回報、訓練及路線同步各自按用途授權。 [Firestore 規則](../backend/firestore.rules) · [Storage 規則](../backend/storage.rules)
 
-「閱讀文字」的相片與 OCR 結果預設只作本機工作階段暫存，可供同圖切換菜單查價，重拍、換相或退出時清除。這次閱讀的相片及結果留在裝置，使用者自行管理相簿原相。開發分支在同一張相片上分別執行本機通用 OCR 及菜單專用處理，回傳文字區域和菜單結果。一般閱讀使用整頁辨識區域及信心，菜單保留價錢候選及配對邏輯。重拍或離頁會作廢遲到回覆。
+**AI 智能閱讀及共用 AI 契約：** v4／v5 只於使用者主動提交時傳一張 JPEG、用途及本次問題（全文朗讀無問題）；不傳 OCR、原始錄音或對話歷史。新版箭嘴的介面規格與現行確認差異見[前端](FRONTEND-DESIGN.zh-HK.md#current-state)。照片回報、訓練等其他用途的授權獨立處理；服務端管理憑證、權限、限額及請求身份。AI 智能閱讀的離線後備只讀本機 OCR，不提供離線 AI 自由問答或查價；仍在使用的既有餐牌模式及必要本機解析須保留，原有能力以本機程式與驗收核實，不受 AI 雲端契約取代。AI 可輔助文字理解，不得代替 App 確認實際樓層或決定轉向。
+
+**雲端及本機快照（2026-12-15 約 11:00 香港時間）**：Firebase 私人試驗 `analyzemenu-00004-lis` 的 v4 問答為 512 輸出 tokens；v5 完整朗讀為 4096 輸出 tokens。v4 問答放寬至 4096 的候選仍未部署。部署記錄不代表安裝或真機通過。取消完整朗讀確認是 App 規格改動，並非雲端版本或權限變更。 這是歷史時點證據而非固定規格；以當前本機 contract、已部署 revision／設定及對應測試核定有效輸出限制，不自動部署或放寬配額。
+
+不得自動加入訓練。重拍、換相、離頁或取消作廢舊結果及朗讀；驗身份、App Check、權限、逾時、用量、拒答、完整結構、引用、遲回覆、帳號切換、私隱及保留。供應商保留政策須另核，不為格式問題取消安全 guard。
 
 <a id="2-現行照片流程與資料"></a>
 
@@ -72,11 +76,11 @@
 
 ## 3. 雲端場景描述
 
-最近部署紀錄為 `asia-east2`、Node 22、40 秒、最多兩個 instances，使用新加坡 `qwen3-vl-plus` 及 Secret Manager。客戶端與後端的 `SCENE_DESCRIPTION_ENABLED` 預設關閉，需明確配置。手機行為及實測項目見[前端](FRONTEND-DESIGN.zh-HK.md)。
+以下為遠端基準場景專用契約及歷史部署證據，勿強制套用至共用 AI 所有任務。11月27日紀錄為 asia-east2、Node22、qwen3-vl-plus；實際服務、開關及有效許可先只讀核實。
 
 - **輸入與回覆。** 指定帳戶通過身分、App Check 及刪除 guard 後，只傳當前 JPEG（最多 512 KiB、長寬各不超過 1280）。後端剝 EXIF 並縮至最長邊 512px，模型、prompt、端點及金鑰由伺服器控制。v1 回兩至三句。v2 的 `overview` 回兩至三句，`update` 回一句，附有界 `observations`。完整核驗文字、分類、位置及細節才回有效內容。v2 prompt 要求最多三項重點，validator 上限六項。只接受指定分類和左／中／右位置。拒絕時以固定診斷分類記錄原因，無原文或補發修復請求。
 - **用量與停止。** 先在交易內預留再呼叫供應商。v1 冷卻 45 秒，v2 三秒。同帳戶一個在途，重複 ID、到期或預留不足會停止。每次保守預留 2458 microUSD。用量不明保留估算並停止新請求。開關、登入及跨日沿用累計帳本。修改許可須明確批准及以 CAS 審計。
-- **試驗許可。** 2026 年 11 月 27 日以 Firestore 版本前提延長既有窗口，香港時間 2026 年 12 月 2 日 03:17:29 到期。累計上限仍為 100 次及估算 US$0.50。重開時已用 51 次，餘下 49 次，同時受預留額限制。保留過往用量、請求及恢復紀錄。單次恢復授權另有一天上限。估算與供應商及 Firebase 實際計費分開。[場景許可紀錄](../verification/scene-access-renewal-20261127.json)
+- **歷史試驗許可。** 11月27日紀錄所列窗口12月2日03:17:29（香港時間）到期；保留[原帳本證據](../verification/scene-access-renewal-20261127.json)，不可用歷史金額及次數推定現行許可，不自動續期、重設或加額。
 - **診斷與保存。** `operation:status` 只讀安全數值與最近三個固定結果，無取相、預留或推理。以頂層欄位替換結果，保留其他計數。遲到回覆再驗有效帳戶。App 和自家後端不長期保存相片／描述原文。供應商保留政策另核。場景資料不可加入訓練。
 
 [場景 Function](../backend/functions/scene_function.js) · [回覆驗證](../backend/functions/scene_description.js) · [試驗帳本](../backend/functions/scene_trial.js) · [部署與到期紀錄](../verification/scene-100-five-days-20261109.json) · [拒絕分類證據](../verification/scene-content-detail-20261109.json)
@@ -142,6 +146,7 @@
 | 身分、照片及覆核 | 驗真實 App Check、跨 UID、舊 epoch、配額、generation、冪等、revision 衝突和撤權。兩名人員用真實案例走覆核、清理及修正閉環。Emulator 合成回歸及真人閘道結果分開。 |
 | 本機錄路 | 注入取消、額滿、損壞檔、刪除競爭及前景恢復，核穩定版本和媒體引用。真機驗 Keychain、保護與備份排除。實地流程見前端。 |
 | 場景 | 核當次有效許可、資格、重複 ID、用量不明、到期、刪除及遲到結果。狀態讀取無推理。實際語音和畫面品質以測試員結果記錄。 |
+| AI 智能閱讀（R1–R4 的後端部分） | 對照實際服務 revision、客戶端模式及回應 schema，分別驗有問題的圖片問答與無問題的完整朗讀；一次明確提交只送當次 JPEG、用途及問題（全文無問題），不附 OCR、錄音或歷史。驗身份、App Check、配額、錯誤格式、引用不符、截斷及逾時；不把部分結果當全文。取消、重拍、離頁、切帳號後遲到結果不可回寫或播報；驗冪等／重複請求及日誌最少化。離線 OCR 為客戶端後備，不觸發雲端請求。記錄實際部署、limits、測試輸入真值及結果；與真機 R1–R4 分開記錄。 |
 | 訓練與更新 | 驗快照用途、lease／重試、取消後無發佈、預算不足不排隊、獨立評估及映射相容。跑斷網、重開、空間不足、切帳號、撤回下載及主動回退。 |
 | 可理解的服務狀態 | 回傳結構化 stage、reasonCode、可重試／取消及必要進度，由前端本地化與讀屏。輔助科技狀態和偏好只留本機。診斷記去識別 ID、固定錯誤與耗時。 |
 
@@ -154,7 +159,7 @@
 - iOS 使用相符 Firebase App／bundle ID 及 Google 登入，以 `app/tool/configure_firebase_ios.py` 寫本機配置。正式 App Check 待驗。`app/tool/run_iphone.sh --build-scene-trial` 建私人 Profile 安裝包，載入本機 Firebase／App Check 設定及受版本管理的 `app/config/scene.ios-trial.json`；該 JSON 只含兩個場景開關。
 - Android 使用相符 Firebase App／簽署 SHA、受限制的 Maps／Places 金鑰及 Google Play 服務。`NAVIGATION_GOOGLE_ENABLED` 待代理、App Check 及真機通過才開。公開導航前補營運者／聯絡、私隱及條款連結。 [Android 設定範本](../app/config/navigation.android.example.json)
 - 照片與覆核部署先驗計費、儲存、規則、索引、App Check、人員與容量。`backend/functions` 的 `pnpm test` 驗 Functions，`backend` 的 `pnpm test` 跑 Firestore／Storage Emulator（Node 22、Java 21）。場景部署只選 `describeScene`，核 Secret 引用、區域、帳戶及有效許可。
-- 工作票通過檢查及覆核 → 提交所涉來源、文件及證據 → 推送 `feature/cross-platform-navigation` 並核遠端 → 標完成。裝機及共用模型版本另提交版本、lockfile、模型與映射，建不可變 tag／Release，核遠端後才安裝／交付。實驗版用 prerelease。P2-D、P3-C、P4-B、P5 各準備手機 prerelease，P3-A 有本機資料保護真機檢查。 [版本規則](../AGENTS.md)
+- 工作票通過檢查及覆核 → 提交所涉來源、文件及證據 → 推送 `feature/cross-platform-navigation` 並核遠端 → 標完成。裝機及共用模型版本另提交版本、lockfile、模型與映射，建不可變 tag／Release，核遠端後才安裝／交付。實驗版用 prerelease。手機交付節點依現行已核准工作決定，舊 P2–P5 不再是執行指令；受影響的本機資料保護仍須真機檢查。 [版本規則](../AGENTS.md)
 - 回退按 tag、lockfile、模型、資料相容及簽署重建，必要時新增遞增 iOS build。Release 附精確 SHA、驗收、限制及重裝方法。共用產物可存 Git／Release。私人照片、權重及報告留受權限保護的 UID scope，保留歷史版本供本人回退。
 
 <a id="1438-相機前處理修正版github已保存iphone已安裝啟動"></a>
@@ -168,16 +173,7 @@
 
 裝機、部署及真人驗收各有證據。導航的任務與交付次序見[前端開發次序](FRONTEND-DESIGN.zh-HK.md#delivery-plan)。
 
-| 階段 | 工作 | 有證據的現況 | 完成標準 | 下一步／依賴 |
-|---|---|---|---|---|
-| S0 工程基線與版本保存 | 來源、模型、資料相容與回退 | 1.11.0+29 有裝機及啟動收據。內置模型及映射與收據相符 | 來源、模型、相容資料及可回退版本均可追溯 | 回退前先核路線 schema 相容性 |
-| S1 App 核心功能 | 即時辨識、菜單、戶外步行、場景描述及讀屏 | 已有主要流程，戶外實錄軌跡已接開發分支。截圖卡住未定位，場景與讀屏待複驗 | 逐任務驗可用內容、停止、取消及恢復 | 核對真機故障、語音起音及讀屏 |
-| S2 照片收集與人工覆核 | 同意、私人相片、標註及清理 | 覆核 API 和工作台已有本機合成驗證，功能預設關閉 | 權限、撤回、全圖覆蓋、修訂及獨立覆核可追溯 | 確認角色、部署及真人案例 |
-| S3 私人訓練與模型更新 | 快照、worker、比較、registry 及回退 | iPhone 開發分支已有本機候選收集及覆核，補記憶及訓練閉環待接 | 相較共用模型或記憶補強有額外效益，預算、更新及回退可驗 | 先有核准資料及評估。付費 GPU 須有預算 |
-| S4 室內錄路與引導 | 同層商場路網、相機及步行訊號、語音 | 開發分支已接錄路、加密保存、選舖及引導 | 錄製並重開，再由已錄位置選舖並行到實際店門 | 真機核對 VoiceOver、分叉、改道、位置中斷及店門 |
-| S5 圖示與設施理解 | B11、牌面 OCR 與箭嘴配對 | B11 最後有證據到第 22 輪，存取待核，未入 App | 正式 run、獨立留集、匯出及手機任務均通過 | 先核原 run 與 checkpoint |
-| S6 限定場地整合驗收 | 戶外步行接駁及室內同層搵舖 | 整趟實地驗收待做 | 獨立趟次核對定位、提示、操作、時效及恢復 | 現場核實戶外路線、商場樓層、起點、分叉及店門 |
-| S7 場地與平台擴充 | 更多場地、複雜路網與平台 | 擴充能力待實作及驗證 | 各功能有資料、相容性及獨立任務證據 | S6 通過後逐項擴展 |
+共用 S0–S7 狀態與完成標準集中於[前端開發次序](FRONTEND-DESIGN.zh-HK.md#delivery-plan)，此處只保留後端功能與驗收。
 
 | 功能／階段 | 實現方法、依賴及驗收 |
 |---|---|
@@ -194,13 +190,17 @@
 | B11 Android 步行代理／S1 | 固定 WALK／香港／繁中及 App Check、區域 Secret。驗簽署、逾時與配額，iPhone 走 MapKit。 |
 | B12 發佈及預算／S0–S6 | 記安全 ID、版本、雜湊、階段、耗時及費用估算。驗遠端 tag／Release 方可裝機，另核真人結果。 |
 | B13 室內即時資料／S4 | 同幀深度及物件留手機。按前端真機量尺、對位、失效驗收，序列上傳另取同意。 |
-| B14 路線記憶及場地版本／S4–S7 | 商場 schema 10 用本機加密版本保存已核實路段、方向配對和不同來向的入口。步行訊號和導航觀察只在當趟記憶體使用。驗真機保護、重開、封路與分叉判斷，場地同步另驗。 |
+| B14 路線記憶及場地版本／S4–S7 | 商場 schema 10 為遠端基準；跨層擴充現有 `MallMap`／`MallNavigation`，在同一商場路網加入 connector、樓層及出口身份、有向來向及重定位。資料遷移保存舊版，驗相容、加密、重開、錯層及封路，不復活舊固定路線模型。按前端 [CF1–CF4](FRONTEND-DESIGN.zh-HK.md#fyp-cross-floor-delivery) 交付，升降機錄製、修訂、草稿及可重用連接依[前端操作](FRONTEND-DESIGN.zh-HK.md#mall-elevator-recording)；出𨋢實際樓層／地標／朝向須可靠確認；未知不播方向。室內與戶外定位算法獨立，AI 不決定樓層或轉向。 |
 | B15 戶外實錄及舊版固定路線契約／S1–S4 | 戶外 schema 9 使用獨立本機庫，保存分段 GPS 及實錄路標。驗重開、版本相容、下一趟重行、讀屏、收音及按需播放。舊版 schema 4–8 保存加密媒體、失敗紀錄及備註，沿用修訂檢查及容量／刪除互鎖。其逐趟候選另用加密庫及覆核修訂。同步待接。 |
 | B16 額外登入／S7 | Apple／電話以 Firebase provider linking 維持原 UID。處理登入衝突，驗跨平台、刪除及同 UID 復原。 |
-| B17 場景描述／S1 | Auth／App Check → 帳本預留 → 有界 JPEG → 完整驗證。驗有效許可、內容拒絕、取消、未知用量及讀屏起音。 |
+| B17 場景描述及共用 AI／S1 | 重用現有及本機新增 AI 服務，依用途區分閱讀、場景及意圖。Auth／App Check、預算、請求識別、資料最少化、結構驗證與取消；核實部署契約。AI 不直接授權行走安全；智能閱讀先驗 [R1–R4](FRONTEND-DESIGN.zh-HK.md#smart-reading-acceptance)，Android 對齊獨立排期。 |
 | B18 本機事件回饋／S1–S2 | 裝置短暫循環紀錄 → 明確保留加密草稿 → 可檢視、加附件及刪除。生產收件契約、權限及部署仍待接通。 |
 
 ## 9. 維護與追溯
+
+2026-12-15 規格收尾：補智能閱讀後端驗收及實際部署快照界線，跨層錄路沿用商場資料契約。未執行部署或功能測試；最新本機、服務及真機證據需另核。
+
+2026-12-15 文檔整理：分開現行規格、本機未同步紀錄及歷史證據；本次僅文檔，不表示功能修改、測試重跑、部署或真機驗收。
 
 2026 年 12 月 8 日按已確認的導航範圍更新本機資料契約說明。室內導航採用商場路網 schema 10，原有固定路線和轉層屬舊版契約。[前端現況](FRONTEND-DESIGN.zh-HK.md#current-state)
 
