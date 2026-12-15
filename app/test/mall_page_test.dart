@@ -320,11 +320,26 @@ void main() {
       }
 
       await approach('直行');
+      final preview = find.byKey(const ValueKey('mall-record-preview'));
+      final recordBody = find
+          .ancestor(of: preview, matching: find.byType(SafeArea))
+          .first;
+      final normalRatio =
+          tester.getSize(preview).height / tester.getSize(recordBody).height;
+      expect(normalRatio, inInclusiveRange(0.60, 0.70));
+      expect(find.text('拍分叉').hitTestable(), findsOneWidget);
+      expect(find.text('拍店門').hitTestable(), findsOneWidget);
       tester.view.physicalSize = const Size(320, 568);
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       await tester.pumpAndSettle();
+      final compactPreview = tester.getRect(preview);
+      expect(
+        compactPreview.height,
+        lessThan(tester.getSize(recordBody).height / 2),
+      );
       await tester.ensureVisible(find.text('拍分叉'));
       await tester.pumpAndSettle();
+      expect(tester.getRect(preview), compactPreview);
       expect(find.text('拍分叉').hitTestable(), findsOneWidget);
       expect(find.text('拍店門').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);

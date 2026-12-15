@@ -57,13 +57,14 @@ String? mallCameraStatus(AppSettings settings, RouteCaptureStatus status) {
 }
 
 class MallPreview extends StatelessWidget {
-  const MallPreview({super.key, this.builder});
+  const MallPreview({super.key, this.builder, this.height = 170});
   final WidgetBuilder? builder;
+  final double height;
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: SizedBox(
-      height: 170,
+      height: height,
       child:
           builder?.call(context) ??
           const UiKitView(viewType: 'hk.pathguide/route_camera/preview'),

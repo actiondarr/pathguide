@@ -480,13 +480,9 @@ class _MallRecordPageState extends State<MallRecordPage> {
       ),
       if (cameraStatus != null)
         Semantics(liveRegion: true, child: Text(cameraStatus)),
-      if (_camera.running) ...[
-        MallPreview(
-          key: const ValueKey('mall-record-preview'),
-          builder: widget.previewBuilder,
-        ),
-        ..._recordingStep(),
-      ] else if (_camera.status == RouteCaptureStatus.stopUnconfirmed)
+      if (_camera.running)
+        ..._recordingStep()
+      else if (_camera.status == RouteCaptureStatus.stopUnconfirmed)
         _button('重試停止相機', 'Retry stopping camera', _camera.stop, filled: true)
       else if (!cameraBusy)
         _button(
@@ -583,6 +579,49 @@ class _MallRecordPageState extends State<MallRecordPage> {
     ];
   }
 
+  Widget _body() {
+    final controls = ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        SizedBox(
+          height: 4,
+          child: _busy ? const LinearProgressIndicator() : null,
+        ),
+        if (_notice != null) Semantics(liveRegion: true, child: Text(_notice!)),
+        if (_reviewing)
+          ..._review()
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: _recording(),
+          ),
+      ],
+    );
+    if (_reviewing || !_camera.running) return controls;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final height = constraints.maxHeight;
+        final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+        final fraction = largeText ? 0.45 : 0.65;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: MallPreview(
+                key: const ValueKey('mall-record-preview'),
+                height: ((height - 8) * fraction).clamp(0.0, height),
+                builder: widget.previewBuilder,
+              ),
+            ),
+            Expanded(child: controls),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope<MallSavedMap>(
     canPop: !_busy,
@@ -608,27 +647,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
             ),
         ],
       ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            SizedBox(
-              height: 4,
-              child: _busy ? const LinearProgressIndicator() : null,
-            ),
-            if (_notice != null)
-              Semantics(liveRegion: true, child: Text(_notice!)),
-            if (_reviewing)
-              ..._review()
-            else
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 8,
-                children: _recording(),
-              ),
-          ],
-        ),
-      ),
+      body: SafeArea(child: _body()),
     ),
   );
 }
