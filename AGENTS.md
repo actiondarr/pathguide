@@ -6,6 +6,10 @@ Follow the user's latest explicit decisions and the relevant canonical document.
 
 Reuse existing camera, speech, storage and shared AI services rather than adding parallel controllers. AI handles natural language and image/document interpretation where enabled. Smart reading opens the camera directly, supports full reading and free text/voice questions with one submission, and keeps local OCR as an offline reading fallback (not a promise of offline AI Q&A). Do not restore mandatory menu categories, fixed phrases or price-pairing rules as the AI primary path. Retain evidence-based local tracking, depth, routing, localization, expiry, permissions and safety validation. AI alone must not authorize safe passage or assert an actual floor or distance. Use the current mall graph for future cross-floor guidance; retain useful safety concepts, necessary types such as FloorRef, storage compatibility and regression cases, not the historical fixed-route controller. Verify dependencies before deletion; distinguish actual code deletion from relocation.
 
+## Current FYP delivery scope
+
+Follow the [frontend delivery priority](docs/FRONTEND-DESIGN.zh-HK.md#fyp-delivery-priority): finish smart-reading submission and R1–R4 checks; then CF1 same-floor localization, CF2 elevator connector, CF3 actual floor/landmark/heading confirmation, and CF4 two iPhone + VoiceOver journeys. Test routes are data, never hard-coded behavior. Unknown location must withdraw directional guidance until fresh reliable evidence restores localization. Dynamic ranging, head-level obstacle warnings and Android parity remain roadmap work, not FYP cross-floor delivery gates. Preserve required safety and regression checks.
+
 ## Three current review documents and one product introduction
 
 The three maintained technical review documents are:
