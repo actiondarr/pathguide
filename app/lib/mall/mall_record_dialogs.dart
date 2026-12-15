@@ -128,7 +128,7 @@ class _MallPointDialogState extends State<MallPointDialog> {
       title: Text(switch (widget.kind) {
         MallPointKind.start => t('確認起點', 'Confirm starting point'),
         MallPointKind.waypoint => t('確認分叉', 'Confirm junction'),
-        MallPointKind.door => t('確認店名同入口', 'Confirm shop name and entrance'),
+        MallPointKind.door => t('確認目的地資料', 'Confirm destination details'),
       }),
       scrollable: true,
       content: Form(
@@ -207,11 +207,13 @@ class _MallPointDialogState extends State<MallPointDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: _shop,
                   isExpanded: true,
-                  decoration: InputDecoration(labelText: t('店舖', 'Shop')),
+                  decoration: InputDecoration(
+                    labelText: t('目的地', 'Destination'),
+                  ),
                   items: [
                     DropdownMenuItem(
                       value: _new,
-                      child: Text(t('新店舖', 'New shop')),
+                      child: Text(t('新目的地', 'New destination')),
                     ),
                     for (final shop in shops)
                       DropdownMenuItem(
@@ -241,10 +243,10 @@ class _MallPointDialogState extends State<MallPointDialog> {
                   settings: widget.settings,
                   photoLabels: widget.photoLabels,
                   nearbyLabels: widget.nearbySignLabels,
-                  isShopName: true,
+                  nameKind: _PhotoNameKind.destination,
                   onSelected: (label) => _name.text = label,
                 ),
-              _field(_name, t('店名', 'Shop name')),
+              _field(_name, t('目的地名稱', 'Destination name')),
               _field(
                 _detail,
                 t('舖號或附近路標', 'Unit or nearby landmark'),
@@ -258,7 +260,10 @@ class _MallPointDialogState extends State<MallPointDialog> {
               DropdownButtonFormField<MallSide>(
                 isExpanded: true,
                 decoration: InputDecoration(
-                  labelText: t('行近時入口喺你邊一側', 'Entrance side as you approached'),
+                  labelText: t(
+                    '入口位於行走方向嘅邊一側',
+                    'Entrance side as you approached',
+                  ),
                 ),
                 items: [
                   for (final side in MallSide.values)
@@ -283,26 +288,32 @@ class _MallPointDialogState extends State<MallPointDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: Text(t('確認記低', 'Confirm and record')),
+          child: Text(
+            _door
+                ? t('確認目的地', 'Confirm destination')
+                : t('確認記低', 'Confirm and record'),
+          ),
         ),
       ],
     );
   }
 }
 
+enum _PhotoNameKind { position, destination, shop }
+
 class _PhotoNameOptions extends StatelessWidget {
   const _PhotoNameOptions({
     required this.settings,
     required this.photoLabels,
     required this.onSelected,
-    this.isShopName = false,
+    this.nameKind = _PhotoNameKind.position,
     this.nearbyLabels = const [],
   });
 
   final AppSettings settings;
   final List<String> photoLabels, nearbyLabels;
   final ValueChanged<String> onSelected;
-  final bool isShopName;
+  final _PhotoNameKind nameKind;
 
   @override
   Widget build(BuildContext context) {
@@ -329,11 +340,20 @@ class _PhotoNameOptions extends StatelessWidget {
             children: [
               for (final label in alternatives.take(4))
                 ActionChip(
-                  label: Text(
-                    isShopName
-                        ? t('用「$label」做店名', 'Use “$label” as shop name')
-                        : t('用「$label」做位置名稱', 'Use “$label” as position name'),
-                  ),
+                  label: Text(switch (nameKind) {
+                    _PhotoNameKind.position => t(
+                      '用「$label」做位置名稱',
+                      'Use “$label” as position name',
+                    ),
+                    _PhotoNameKind.destination => t(
+                      '用「$label」做目的地名稱',
+                      'Use “$label” as destination name',
+                    ),
+                    _PhotoNameKind.shop => t(
+                      '用「$label」做店名',
+                      'Use “$label” as shop name',
+                    ),
+                  }),
                   onPressed: () => onSelected(label),
                 ),
             ],
@@ -378,7 +398,7 @@ class _MallSignNameDialogState extends State<MallSignNameDialog> {
           _PhotoNameOptions(
             settings: widget.settings,
             photoLabels: widget.sign.capture.recognizedLabels,
-            isShopName: true,
+            nameKind: _PhotoNameKind.shop,
             onSelected: (label) => setState(() => _value.text = label),
           ),
         TextField(

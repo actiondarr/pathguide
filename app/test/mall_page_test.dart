@@ -175,7 +175,7 @@ void main() {
         ),
       );
       await tapLabel(tester, '開啟錄路相機');
-      await tapLabel(tester, '拍起點');
+      await tapLabel(tester, '記錄起點');
       await waitFor(tester, find.text('起點名稱'));
       expect(tester.widget<TextField>(field('起點名稱')).controller!.text, '萬寧');
       final directions = find.byType(SegmentedButton<MallDirection>);
@@ -210,7 +210,7 @@ void main() {
       expect(native.capturedResponse, same(captured));
       await tapLabel(tester, '開啟錄路相機');
       await waitFor(tester, find.text('由已錄位置繼續'));
-      expect(find.text('拍起點'), findsNothing);
+      expect(find.text('記錄起點'), findsNothing);
       await tapLabel(tester, '由已錄位置繼續');
       await tapLabel(tester, 'A 入口，拍攝方向左邊');
       await waitFor(tester, find.text('已記低 A 入口'));
@@ -271,14 +271,14 @@ void main() {
       await fill(tester, '樓層名稱', '地下');
       await tapLabel(tester, '繼續錄路');
       await tapLabel(tester, '開啟錄路相機');
-      await tapLabel(tester, '拍起點');
+      await tapLabel(tester, '記錄起點');
       await waitFor(tester, find.text('起點名稱'));
       await fill(tester, '起點名稱', '萬寧');
       await tapLabel(tester, '右');
       await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已記低 萬寧'));
-      expect(find.text('拍起點'), findsNothing);
-      expect(find.text('揀下一段要行嘅方向。'), findsOneWidget);
+      expect(find.text('記錄起點'), findsNothing);
+      expect(find.text('揀下一段要行嘅方向。以目前記錄嘅面向為準。'), findsOneWidget);
       expect(find.text('完成錄路'), findsOneWidget);
 
       Future<void> more(String action) async {
@@ -288,34 +288,34 @@ void main() {
 
       Future<void> approach(String direction) async {
         await tapLabel(tester, direction);
-        expect(find.text('拍分叉'), findsNothing);
-        expect(find.text('拍店門'), findsNothing);
+        expect(find.text('記錄分叉'), findsNothing);
+        expect(find.text('記錄目的地'), findsNothing);
         expect(find.text('完成錄路'), findsNothing);
-        await tapLabel(tester, '拍沿路相');
-        await waitFor(tester, find.text('拍分叉'));
-        expect(find.text('拍店門'), findsOneWidget);
-        expect(find.text('拍沿路相'), findsNothing);
-        expect(find.text('重拍沿路相'), findsNothing);
+        await tapLabel(tester, '記錄接近位置');
+        await waitFor(tester, find.text('記錄分叉'));
+        expect(find.text('記錄目的地'), findsOneWidget);
+        expect(find.text('記錄接近位置'), findsNothing);
+        expect(find.text('重新記錄接近位置'), findsNothing);
         expect(find.text('拍沿路店招'), findsNothing);
       }
 
       Future<void> door(String name, String side, {String aliases = ''}) async {
         final capturesBefore = cameraSequence;
-        await tapLabel(tester, '拍店門');
-        await waitFor(tester, find.text('店名'));
-        final input = tester.widget<TextField>(field('店名'));
+        await tapLabel(tester, '記錄目的地');
+        await waitFor(tester, field('目的地名稱'));
+        final input = tester.widget<TextField>(field('目的地名稱'));
         expect(input.controller!.text, recognized.firstOrNull ?? '');
         if (recognized.length > 1) {
-          await tapLabel(tester, '用「$name」做店名');
+          await tapLabel(tester, '用「$name」做目的地名稱');
           expect(input.controller!.text, name);
         } else {
-          await fill(tester, '店名', name);
+          await fill(tester, '目的地名稱', name);
         }
         if (aliases.isNotEmpty) await fill(tester, '別名，用逗號分隔', aliases);
-        await tapLabel(tester, '行近時入口喺你邊一側');
+        await tapLabel(tester, '入口位於行走方向嘅邊一側');
         await tapLabel(tester, side);
-        await tapLabel(tester, '確認記低');
-        await waitFor(tester, find.text('已記錄 $name 入口'));
+        await tapLabel(tester, '確認目的地');
+        await waitFor(tester, find.text('已記錄目的地：$name'));
         expect(find.text('由目前位置繼續錄路'), findsOneWidget);
         expect(find.text('返回其他已錄位置繼續'), findsOneWidget);
         expect(find.text('完成並儲存路網'), findsOneWidget);
@@ -331,8 +331,8 @@ void main() {
       final normalRatio =
           tester.getSize(preview).height / tester.getSize(recordBody).height;
       expect(normalRatio, inInclusiveRange(0.60, 0.70));
-      expect(find.text('拍分叉').hitTestable(), findsOneWidget);
-      expect(find.text('拍店門').hitTestable(), findsOneWidget);
+      expect(find.text('記錄分叉').hitTestable(), findsOneWidget);
+      expect(find.text('記錄目的地').hitTestable(), findsOneWidget);
       tester.view.physicalSize = const Size(320, 568);
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       await tester.pumpAndSettle();
@@ -341,21 +341,21 @@ void main() {
         compactPreview.height,
         lessThan(tester.getSize(recordBody).height / 2),
       );
-      await tester.ensureVisible(find.text('拍分叉'));
+      await tester.ensureVisible(find.text('記錄分叉'));
       await tester.pumpAndSettle();
       expect(tester.getRect(preview), compactPreview);
-      expect(find.text('拍分叉').hitTestable(), findsOneWidget);
-      expect(find.text('拍店門').hitTestable(), findsOneWidget);
+      expect(find.text('記錄分叉').hitTestable(), findsOneWidget);
+      expect(find.text('記錄目的地').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = const Size(450, 900);
       tester.platformDispatcher.clearTextScaleFactorTestValue();
       await tester.pumpAndSettle();
       final capturesBeforeRetake = cameraSequence;
-      await more('重拍沿路相');
-      await waitFor(tester, find.text('拍分叉'));
+      await more('重新記錄接近位置');
+      await waitFor(tester, find.text('記錄分叉'));
       expect(cameraSequence, capturesBeforeRetake + 1);
       recognized = ['優惠', 'KFC 分叉'];
-      await tapLabel(tester, '拍分叉');
+      await tapLabel(tester, '記錄分叉');
       await waitFor(tester, find.text('確認分叉'));
       final positionName = tester.widget<TextField>(field('位置名稱')).controller!;
       expect(positionName.text, '優惠');
@@ -363,13 +363,13 @@ void main() {
       expect(positionName.text, 'KFC 分叉');
       await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已記低 KFC 分叉'));
-      final left = tester.getCenter(find.text('左'));
+      final left = tester.getCenter(find.text('左轉'));
       final straight = tester.getCenter(find.text('直行'));
-      final right = tester.getCenter(find.text('右'));
+      final right = tester.getCenter(find.text('右轉'));
       expect([left.dy, right.dy], [straight.dy, straight.dy]);
       expect(left.dx, lessThan(straight.dx));
       expect(straight.dx, lessThan(right.dx));
-      await tapLabel(tester, '左');
+      await tapLabel(tester, '左轉');
       expect(find.text('錄製方向 左轉'), findsOneWidget);
       expect(find.text('取消呢段'), findsNothing);
       await more('取消呢段');
@@ -380,15 +380,15 @@ void main() {
       expect(tester.widget<TextField>(field('店名')).controller!.text, '書局 OCR');
       await tapLabel(tester, '稍後覆核');
 
-      await approach('右');
+      await approach('右轉');
       await tester.tap(find.byTooltip('暫停相機'));
       await waitFor(tester, find.text('開啟錄路相機'));
       await tapLabel(tester, '開啟錄路相機');
       await waitFor(tester, find.text('由已錄位置繼續'));
-      expect(find.text('拍店門'), findsNothing);
+      expect(find.text('記錄目的地'), findsNothing);
       await tapLabel(tester, '由已錄位置繼續');
       await tapLabel(tester, 'KFC 分叉，由萬寧行過嚟嘅方向');
-      await approach('右');
+      await approach('右轉');
       recognized = ['書店 OCR'];
       await more('拍沿路店招');
       await waitFor(tester, field('店名'));
@@ -398,13 +398,18 @@ void main() {
       await waitFor(tester, find.text('已記低店招「書局」。'));
       recognized = ['優惠', '書店'];
       await door('書店', '右邊', aliases: '書局');
+      expect(find.text('入口位於行走方向右邊。'), findsOneWidget);
       await tapLabel(tester, '返回其他已錄位置繼續');
+      expect(find.textContaining('選擇位置唔會自動定位'), findsOneWidget);
       Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
       await tester.pumpAndSettle();
-      expect(find.text('已記錄 書店 入口'), findsOneWidget);
+      expect(find.text('已記錄目的地：書店'), findsOneWidget);
       await tapLabel(tester, '由目前位置繼續錄路');
       await waitFor(tester, find.text('已記低 書店'));
-      await more('由已錄位置繼續');
+      await approach('直行');
+      recognized = ['咖啡店'];
+      await door('咖啡店', '正前方');
+      await tapLabel(tester, '返回其他已錄位置繼續');
       await tapLabel(tester, 'KFC 分叉，由萬寧行過嚟嘅方向');
       await approach('直行');
       recognized = [];
@@ -427,7 +432,7 @@ void main() {
       await tapLabel(tester, '確認記低');
       await waitFor(tester, find.text('已記低 第二入口'));
       await approach('直行');
-      await tapLabel(tester, '拍分叉');
+      await tapLabel(tester, '記錄分叉');
       await waitFor(tester, find.text('確認分叉'));
       await openPositionMenu(tester);
       await tapLabel(tester, 'KFC 分叉');
@@ -457,6 +462,13 @@ void main() {
       await tapLabel(tester, '書店 · 地下');
       expect(find.text('去書店嘅路線已計好。'), findsOneWidget);
       expect(find.text('經 KFC 分叉'), findsOneWidget);
+      await fill(tester, '搜尋店名、別名或舖號', '咖啡店');
+      await tester.pump();
+      await tapLabel(tester, '咖啡店 · 地下');
+      expect(find.text('去咖啡店嘅路線已計好。'), findsOneWidget);
+      expect(find.text('經 KFC 分叉'), findsOneWidget);
+      expect(find.text('經 書店'), findsOneWidget);
+      expect(find.text('經 咖啡店'), findsOneWidget);
       await fill(tester, '搜尋店名、別名或舖號', '');
       await tester.pump();
       await tapLabel(tester, '眼鏡舖 · 地下');
@@ -492,87 +504,115 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 
-  testWidgets(
-    'a confirmed shop entrance can save immediately if no signs need review',
-    (tester) async {
-      final root = (await tester.runAsync(
-        () => Directory.systemTemp.createTemp('mall-door-save-'),
-      ))!;
-      addTearDown(() => root.delete(recursive: true));
-      final store = (await tester.runAsync(
-        () => MallStore.open(root: root, vault: TestVault()),
-      ))!;
-      final draft =
-          MallRecording(id: 'notices', name: '測試商場', floor: MallFork.floor)
-            ..recordStart(
-              name: '入口',
-              facing: '向前',
-              capture: mallCapture('notices', 20),
-            );
-      final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
-          .readAsBytesSync();
-      var sequence = 0;
-      final native = RouteNativeFixture()
-        ..changeCapture = (result) => photoReply(result, grid, ++sequence);
-      native.attach();
-      addTearDown(native.detach);
-      const vision = MethodChannel('hk.pathguide/route_landmark');
-      native.messenger.setMockMethodCallHandler(
-        vision,
-        (call) async => call.method == 'cancel'
-            ? null
-            : analyzeReply(
-                Map<String, Object?>.from(call.arguments as Map),
-                Uint8List.fromList([sequence, 1, 2]),
-              ),
-      );
-      addTearDown(
-        () => native.messenger.setMockMethodCallHandler(vision, null),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => Navigator.of(context).push<MallSavedMap>(
-                  MaterialPageRoute(
-                    builder: (_) => MallRecordPage(
-                      settings: AppSettings.memory(),
-                      recording: draft,
-                      store: store,
-                      previewBuilder: (_) => const SizedBox(),
+  for (final english in [false, true]) {
+    testWidgets(
+      'a destination saves directly with no signs to review (English: $english)',
+      (tester) async {
+        String label(String zh, String en) => english ? en : zh;
+        final settings = AppSettings.memory(
+          language: english ? AppLanguage.english : AppLanguage.chinese,
+        );
+        addTearDown(settings.dispose);
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('mall-door-save-'),
+        ))!;
+        addTearDown(() => root.delete(recursive: true));
+        final store = (await tester.runAsync(
+          () => MallStore.open(root: root, vault: TestVault()),
+        ))!;
+        final draft =
+            MallRecording(id: 'notices', name: '測試商場', floor: MallFork.floor)
+              ..recordStart(
+                name: '入口',
+                facing: '向前',
+                capture: mallCapture('notices', 20),
+              );
+        final grid = File(
+          'test/fixtures/route_camera/synthetic-detail-grid.jpg',
+        ).readAsBytesSync();
+        var sequence = 0;
+        final native = RouteNativeFixture()
+          ..changeCapture = (result) => photoReply(result, grid, ++sequence);
+        native.attach();
+        addTearDown(native.detach);
+        const vision = MethodChannel('hk.pathguide/route_landmark');
+        native.messenger.setMockMethodCallHandler(
+          vision,
+          (call) async => call.method == 'cancel'
+              ? null
+              : analyzeReply(
+                  Map<String, Object?>.from(call.arguments as Map),
+                  Uint8List.fromList([sequence, 1, 2]),
+                ),
+        );
+        addTearDown(
+          () => native.messenger.setMockMethodCallHandler(vision, null),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => Navigator.of(context).push<MallSavedMap>(
+                    MaterialPageRoute(
+                      builder: (_) => MallRecordPage(
+                        settings: settings,
+                        recording: draft,
+                        store: store,
+                        previewBuilder: (_) => const SizedBox(),
+                      ),
                     ),
                   ),
+                  child: const Text('開錄路頁'),
                 ),
-                child: const Text('開錄路頁'),
               ),
             ),
           ),
-        ),
-      );
-      await tapLabel(tester, '開錄路頁');
-      await tapLabel(tester, '開啟錄路相機');
-      await tapLabel(tester, '直行');
-      await tapLabel(tester, '拍沿路相');
-      await waitFor(tester, find.text('拍店門'));
-      await tapLabel(tester, '拍店門');
-      await waitFor(tester, field('店名'));
-      await fill(tester, '店名', '藥房');
-      await tapLabel(tester, '行近時入口喺你邊一側');
-      await tapLabel(tester, '右邊');
-      await tapLabel(tester, '確認記低');
-      await waitFor(tester, find.text('已記錄 藥房 入口'));
-      await tapLabel(tester, '完成並儲存路網');
-      await waitFor(tester, find.text('開錄路頁'));
-      expect(find.text('覆核店招'), findsNothing);
-      final saved = (await tester.runAsync(
-        () async => store.read((await store.list()).single),
-      ))!;
-      expect(saved.map.search('藥房'), hasLength(1));
-      expect(saved.map.segments, hasLength(1));
-    },
-    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
-  );
+        );
+        await tapLabel(tester, '開錄路頁');
+        await tapLabel(tester, label('開啟錄路相機', 'Start recording camera'));
+        await tapLabel(tester, label('直行', 'Straight'));
+        await tapLabel(tester, label('記錄接近位置', 'Record approach position'));
+        await waitFor(tester, find.text(label('記錄目的地', 'Record destination')));
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pump();
+          expect(
+            find.bySemanticsLabel(label('記錄目的地', 'Record destination')),
+            findsOneWidget,
+          );
+        } finally {
+          semantics.dispose();
+        }
+        await tapLabel(tester, label('記錄目的地', 'Record destination'));
+        await waitFor(
+          tester,
+          find.text(label('確認目的地資料', 'Confirm destination details')),
+        );
+        await waitFor(tester, field(label('目的地名稱', 'Destination name')));
+        await fill(tester, label('目的地名稱', 'Destination name'), '藥房');
+        await tapLabel(
+          tester,
+          label('入口位於行走方向嘅邊一側', 'Entrance side as you approached'),
+        );
+        await tapLabel(tester, label('右邊', 'on your right'));
+        await tapLabel(tester, label('確認目的地', 'Confirm destination'));
+        await waitFor(
+          tester,
+          find.text(label('已記錄目的地：藥房', 'Destination recorded: 藥房')),
+        );
+        await tapLabel(tester, label('完成並儲存路網', 'Finish and save map'));
+        await waitFor(tester, find.text('開錄路頁'));
+        expect(find.text(label('覆核店招', 'Review shop signs')), findsNothing);
+        final saved = (await tester.runAsync(
+          () async => store.read((await store.list()).single),
+        ))!;
+        expect(saved.map.search('藥房'), hasLength(1));
+        expect(saved.map.segments, hasLength(1));
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+    );
+  }
 
   testWidgets('a cross-floor result names the shop, floor and coverage', (
     tester,

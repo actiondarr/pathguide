@@ -34,7 +34,12 @@ class MallRecordPage extends StatefulWidget {
 class _MallRecordPageState extends State<MallRecordPage> {
   late final _camera = MallCamera()..addListener(_changed);
   bool _busy = false, _reviewing = false, _wasRunning = false;
-  String? _notice, _recordedDoorName;
+  String? _notice;
+  MallDoorDetails? _recordedDoor;
+  String get _destinationPhotoHint => t(
+    '企喺目的地外嘅實際停靠點，保持行近時嘅方向，影入左右兩邊有分別嘅固定景物。',
+    'Stand at the actual stopping point outside the destination. Keep facing the way you approached and include distinctive fixed features on both sides.',
+  );
   MallRecording get draft => widget.recording;
   AppSettings get settings => widget.settings;
   String t(String zh, String en) => mallText(settings, zh, en);
@@ -43,7 +48,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
     if (!mounted) return;
     if (_wasRunning && !_camera.running) {
       final unfinished = draft.direction != null;
-      _recordedDoorName = null;
+      _recordedDoor = null;
       draft.interruptCapture();
       if (unfinished) {
         _notice = t(
@@ -90,8 +95,8 @@ class _MallRecordPageState extends State<MallRecordPage> {
           'This mall has reached its reference limit. You can save the recorded passages.',
         ),
         'Check the shop name and unit' => t(
-          '請核對店名。同層同名店舖要填舖號或者附近路標。',
-          'Check the shop name. Use a unit number or nearby landmark for same-floor namesakes.',
+          '請核對目的地名稱。同層同名目的地要填舖號或者附近路標。',
+          'Check the destination name. Add a unit number or nearby landmark if another destination on this floor has the same name.',
         ),
         _ => t(
           '請核對位置，對準有分別嘅畫面再拍。',
@@ -114,8 +119,8 @@ class _MallRecordPageState extends State<MallRecordPage> {
         if (!mounted || !_camera.running || !draft.hasApproach) return;
         if (!layout.matches(layout)) {
           _notice = t(
-            '門外畫面未能分辨左右。企喺實際停靠點，保持行近時嘅方向，影入左右兩邊唔同嘅固定景物再試。',
-            'The entrance view cannot distinguish facing. At the stopping point, keep the approach direction and include distinctive fixed features on both sides.',
+            '呢張相未能分辨左右。$_destinationPhotoHint',
+            'This photo cannot distinguish left from right. $_destinationPhotoHint',
           );
           return;
         }
@@ -146,7 +151,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
           capture: image,
           existingNodeId: values.existingNodeId,
         );
-        _recordedDoorName = null;
+        _recordedDoor = null;
         if (!_camera.running) {
           draft.interruptCapture();
           _notice = t(
@@ -168,7 +173,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
           existingNodeId: values.existingNodeId,
           door: values.door,
         );
-        _recordedDoorName = values.door?.name;
+        _recordedDoor = values.door;
       }
     });
   }
@@ -189,34 +194,44 @@ class _MallRecordPageState extends State<MallRecordPage> {
     return result;
   }
 
-  Future<void> _continueFrom() async {
+  Future<void> _continueFrom({String? excludeApproachId}) async {
     final value = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(t('揀你而家所在嘅已錄位置', 'Choose your current recorded position')),
         children: [
-          for (final entry in draft.approaches.entries)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, entry.key),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  entry.value.isStart
-                      ? '${draft.node(entry.key)!.name}，${entry.value.label}'
-                      : t(
-                          '${draft.node(entry.key)!.name}，由${entry.value.label}行過嚟嘅方向',
-                          '${draft.node(entry.key)!.name}, facing as you approach from ${entry.value.label}',
-                        ),
-                ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+            child: Text(
+              t(
+                '請先返回所選位置，面向當初錄製嘅方向。選擇位置唔會自動定位。',
+                'Return to the selected position and face the way you did when it was recorded. Selecting a position does not locate you automatically.',
               ),
             ),
+          ),
+          for (final entry in draft.approaches.entries)
+            if (entry.key != excludeApproachId)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, entry.key),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    entry.value.isStart
+                        ? '${draft.node(entry.key)!.name}，${entry.value.label}'
+                        : t(
+                            '${draft.node(entry.key)!.name}，由${entry.value.label}行過嚟嘅方向',
+                            '${draft.node(entry.key)!.name}, facing as you approach from ${entry.value.label}',
+                          ),
+                  ),
+                ),
+              ),
         ],
       ),
     );
     if (!mounted || !_camera.running || value == null) return;
     await _act(() {
       draft.continueFrom(value);
-      _recordedDoorName = null;
+      _recordedDoor = null;
     });
   }
 
@@ -320,7 +335,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
     final actions = <(String, String, FutureOr<void> Function())>[
       if (incoming != null) ('拍沿路店招', 'Photograph a sign', _photographSign),
       if (draft.hasApproach)
-        ('重拍沿路相', 'Retake approach photo', _captureApproach),
+        ('重新記錄接近位置', 'Record approach again', _captureApproach),
       if (direction != null)
         ('取消呢段', 'Discard this passage', () => _act(draft.cancelSegment)),
       if (direction == null) ...[
@@ -366,7 +381,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
   Widget _chooseDirection() => Row(
     spacing: 8,
     children: [
-      for (final (direction, zh, en) in mallDirectionButtons)
+      for (final (direction, _, _) in mallDirectionButtons)
         Expanded(
           child: OutlinedButton(
             onPressed: _busy
@@ -377,7 +392,11 @@ class _MallRecordPageState extends State<MallRecordPage> {
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             ),
             child: Text(
-              t(zh, en),
+              switch (direction) {
+                MallDirection.left => t('左轉', 'Turn left'),
+                MallDirection.straight => t('直行', 'Straight'),
+                MallDirection.right => t('右轉', 'Turn right'),
+              },
               textAlign: TextAlign.center,
               semanticsLabel: mallDirection(settings, direction),
             ),
@@ -393,12 +412,12 @@ class _MallRecordPageState extends State<MallRecordPage> {
       if (draft.approaches.isEmpty) {
         return [
           _nextStep(
-            '企喺出發點，對準易認嘅固定景物。',
-            'At the starting point, aim at a fixed landmark you can recognise.',
+            '企喺實際出發位置，手機向前，對準易認嘅固定景物。',
+            'Stand at the actual starting point and aim the phone forward at a distinctive fixed feature.',
           ),
           _button(
-            '拍起點',
-            'Photograph start',
+            '記錄起點',
+            'Record starting point',
             () => _point(MallPointKind.start),
             filled: true,
           ),
@@ -417,20 +436,22 @@ class _MallRecordPageState extends State<MallRecordPage> {
         ),
       ];
     }
-    final doorName = _recordedDoorName;
-    if (direction == null && doorName != null) {
+    final door = _recordedDoor;
+    if (direction == null && door != null) {
+      final side = mallSide(settings, door.side);
       return [
-        _nextStep('已記錄 $doorName 入口', 'Recorded the entrance to $doorName'),
+        _nextStep('已記錄目的地：${door.name}', 'Destination recorded: ${door.name}'),
+        Text(t('入口位於行走方向$side。', 'As you approached, the entrance was $side.')),
         _button(
           '由目前位置繼續錄路',
           'Continue recording from here',
-          () => setState(() => _recordedDoorName = null),
+          () => setState(() => _recordedDoor = null),
           filled: true,
         ),
         _button(
           '返回其他已錄位置繼續',
           'Continue from another recorded position',
-          _continueFrom,
+          () => _continueFrom(excludeApproachId: incoming),
         ),
         _button(
           '完成並儲存路網',
@@ -441,39 +462,44 @@ class _MallRecordPageState extends State<MallRecordPage> {
     }
     final name = draft.node(incoming)!.name;
     return [
-      Text(t('已記低 $name', 'Recorded $name')),
+      if (!draft.hasApproach) Text(t('已記低 $name', 'Recorded $name')),
       if (direction == null) ...[
-        _nextStep('揀下一段要行嘅方向。', 'Choose the direction for the next passage.'),
+        _nextStep(
+          '揀下一段要行嘅方向。以目前記錄嘅面向為準。',
+          'Choose the direction for the next passage relative to the recorded facing.',
+        ),
         _chooseDirection(),
         if (draft.connectionsToVerify.isNotEmpty)
           _button('接駁已錄走廊', 'Connect to a recorded passage', _connect),
       ] else ...[
-        Text(
-          t(
-            '錄製方向 ${mallDirection(settings, direction)}',
-            'Recording direction: ${mallDirection(settings, direction)}',
+        if (!draft.hasApproach)
+          Text(
+            t(
+              '錄製方向 ${mallDirection(settings, direction)}',
+              'Recording direction: ${mallDirection(settings, direction)}',
+            ),
           ),
-        ),
         if (draft.hasApproach) ...[
           _nextStep(
-            '沿路相已拍。到分叉或店門外，保持行近時嘅方向再拍。',
-            'Approach photo taken. At the junction or outside the entrance, keep facing the way you approached.',
+            '接近位置已記錄。請行到分叉或目的地後停低，保持原本行走方向。',
+            'Approach position recorded. Stop at the junction or destination and keep facing the way you approached.',
           ),
+          Text(_destinationPhotoHint),
           Row(
             spacing: 8,
             children: [
               Expanded(
                 child: _button(
-                  '拍分叉',
-                  'Photograph junction',
+                  '記錄分叉',
+                  'Record junction',
                   () => _point(MallPointKind.waypoint),
                   filled: true,
                 ),
               ),
               Expanded(
                 child: _button(
-                  '拍店門',
-                  'Photograph entrance',
+                  '記錄目的地',
+                  'Record destination',
                   () => _point(MallPointKind.door),
                   filled: true,
                 ),
@@ -482,12 +508,12 @@ class _MallRecordPageState extends State<MallRecordPage> {
           ),
         ] else ...[
           _nextStep(
-            '離分叉或店門仲有幾步時，對準前方拍沿路相。',
-            'A few steps before the junction or entrance, photograph the view ahead.',
+            '離分叉或目的地仲有幾步時，向前拍攝，記錄接近位置。',
+            'A few steps before the junction or destination, point the camera forward to record the approach position.',
           ),
           _button(
-            '拍沿路相',
-            'Take approach photo',
+            '記錄接近位置',
+            'Record approach position',
             _captureApproach,
             filled: true,
           ),
@@ -524,7 +550,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
       if (!cameraBusy &&
           draft.hasStart &&
           draft.direction == null &&
-          _recordedDoorName == null)
+          _recordedDoor == null)
         _button('完成錄路', 'Finish recording', _finishRecording),
       if (_camera.running && draft.approaches.isNotEmpty)
         TextButton.icon(
