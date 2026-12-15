@@ -25,7 +25,7 @@
 
 帳號 UID 來自核實的 Firebase token。照片及場景 callable 另核 App Check、`expectedUid`、有效帳號及刪除 guard。本人 profile 與聯絡資料各有存取規則。訪客可用本機辨識及本機錄路。雲端描述、照片回報、訓練及路線同步各自按用途授權。 [Firestore 規則](../backend/firestore.rules) · [Storage 規則](../backend/storage.rules)
 
-**AI 智能閱讀及共用 AI 契約：** v4／v5 只於使用者主動提交時傳一張 JPEG、用途及本次問題（全文朗讀無問題）；不傳 OCR、原始錄音或對話歷史。新版箭嘴的介面規格與現行確認差異見[前端](FRONTEND-DESIGN.zh-HK.md#current-state)。照片回報、訓練等其他用途的授權獨立處理；服務端管理憑證、權限、限額及請求身份。離線後備只讀本機 OCR，不提供離線自由問答或查價。
+**AI 智能閱讀及共用 AI 契約：** v4／v5 只於使用者主動提交時傳一張 JPEG、用途及本次問題（全文朗讀無問題）；不傳 OCR、原始錄音或對話歷史。新版箭嘴的介面規格與現行確認差異見[前端](FRONTEND-DESIGN.zh-HK.md#current-state)。照片回報、訓練等其他用途的授權獨立處理；服務端管理憑證、權限、限額及請求身份。AI 智能閱讀的離線後備只讀本機 OCR，不提供離線 AI 自由問答或查價；仍在使用的既有餐牌模式及必要本機解析須保留，原有能力以本機程式與驗收核實，不受 AI 雲端契約取代。AI 可輔助文字理解，不得代替 App 確認實際樓層或決定轉向。
 
 **雲端及本機快照（2026-12-15 約 11:00 香港時間）**：Firebase 私人試驗 `analyzemenu-00004-lis` 的 v4 問答為 512 輸出 tokens；v5 完整朗讀為 4096 輸出 tokens。v4 問答放寬至 4096 的候選仍未部署。部署記錄不代表安裝或真機通過。取消完整朗讀確認是 App 規格改動，並非雲端版本或權限變更。 這是歷史時點證據而非固定規格；以當前本機 contract、已部署 revision／設定及對應測試核定有效輸出限制，不自動部署或放寬配額。
 
@@ -190,7 +190,7 @@
 | B11 Android 步行代理／S1 | 固定 WALK／香港／繁中及 App Check、區域 Secret。驗簽署、逾時與配額，iPhone 走 MapKit。 |
 | B12 發佈及預算／S0–S6 | 記安全 ID、版本、雜湊、階段、耗時及費用估算。驗遠端 tag／Release 方可裝機，另核真人結果。 |
 | B13 室內即時資料／S4 | 同幀深度及物件留手機。按前端真機量尺、對位、失效驗收，序列上傳另取同意。 |
-| B14 路線記憶及場地版本／S4–S7 | 商場 schema 10 為遠端基準；未來跨層在同一商場路網擴充 connector、樓層及出口身份、有向來向及重定位。資料遷移保存舊版，驗相容、加密、重開、錯層及封路，不復活舊固定路線模型。按前端 [CF1–CF4](FRONTEND-DESIGN.zh-HK.md#fyp-cross-floor-delivery) 交付，升降機錄製、修訂、草稿及可重用連接依[前端操作](FRONTEND-DESIGN.zh-HK.md#mall-elevator-recording)；出𨋢實際樓層／地標／朝向須可靠確認；未知不播方向。 |
+| B14 路線記憶及場地版本／S4–S7 | 商場 schema 10 為遠端基準；跨層擴充現有 `MallMap`／`MallNavigation`，在同一商場路網加入 connector、樓層及出口身份、有向來向及重定位。資料遷移保存舊版，驗相容、加密、重開、錯層及封路，不復活舊固定路線模型。按前端 [CF1–CF4](FRONTEND-DESIGN.zh-HK.md#fyp-cross-floor-delivery) 交付，升降機錄製、修訂、草稿及可重用連接依[前端操作](FRONTEND-DESIGN.zh-HK.md#mall-elevator-recording)；出𨋢實際樓層／地標／朝向須可靠確認；未知不播方向。室內與戶外定位算法獨立，AI 不決定樓層或轉向。 |
 | B15 戶外實錄及舊版固定路線契約／S1–S4 | 戶外 schema 9 使用獨立本機庫，保存分段 GPS 及實錄路標。驗重開、版本相容、下一趟重行、讀屏、收音及按需播放。舊版 schema 4–8 保存加密媒體、失敗紀錄及備註，沿用修訂檢查及容量／刪除互鎖。其逐趟候選另用加密庫及覆核修訂。同步待接。 |
 | B16 額外登入／S7 | Apple／電話以 Firebase provider linking 維持原 UID。處理登入衝突，驗跨平台、刪除及同 UID 復原。 |
 | B17 場景描述及共用 AI／S1 | 重用現有及本機新增 AI 服務，依用途區分閱讀、場景及意圖。Auth／App Check、預算、請求識別、資料最少化、結構驗證與取消；核實部署契約。AI 不直接授權行走安全；智能閱讀先驗 [R1–R4](FRONTEND-DESIGN.zh-HK.md#smart-reading-acceptance)，Android 對齊獨立排期。 |
