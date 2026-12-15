@@ -1,4 +1,10 @@
-# Repository working rules
+# PathGuide repository working rules (2026-12-15)
+
+## Current authority and architecture
+
+Follow the user's latest explicit decisions and the relevant canonical document. Inspect the actual working tree, HEAD and scoped changes first. Source/tests are implementation evidence, not a reason to restore obsolete behavior. Distinguish product vision, local implementation, automated tests, remote source, deployed service, installed build and human acceptance. Read only relevant sections. Historical Issues, verification receipts, dated planning JSON and handoffs are evidence, not active assignments; in particular the old DSH packages, navigation-route-memory-20261103.json and SCENE-MODE-HANDOFF.zh-HK.md must not revive old assignments, budgets or release schedules. Check script consumers before removing historical configurations.
+
+Reuse existing camera, speech, storage and shared AI services rather than adding parallel controllers. AI handles natural language and image/document interpretation where enabled. Smart reading opens the camera directly, supports full reading and free text/voice questions with one submission, and keeps local OCR as an offline reading fallback (not a promise of offline AI Q&A). Do not restore mandatory menu categories, fixed phrases or price-pairing rules as the AI primary path. Retain evidence-based local tracking, depth, routing, localization, expiry, permissions and safety validation. AI alone must not authorize safe passage or assert an actual floor or distance. Use the current mall graph for future cross-floor guidance; retain useful safety concepts, necessary types such as FloorRef, storage compatibility and regression cases, not the historical fixed-route controller. Verify dependencies before deletion; distinguish actual code deletion from relocation.
 
 ## Three current review documents and one product introduction
 
@@ -17,9 +23,7 @@ covering all intended features, principal tools and their purpose. It describes
 the finished product vision, not current delivery status or another work plan.
 
 Every feature, interface, model or acceptance-status change must update the
-relevant document(s) in the same commit. Each technical review document must retain the shared
-S0-S7 stage table (work, evidence-based current status, completion criteria and
-next dependencies) and a per-feature implementation plan (method/data flow,
+relevant document(s) in the same commit. Keep the shared S0–S7 domain-stage status and acceptance table in the frontend document; backend and dataset documents link to it. Each technical review document retains its relevant per-feature implementation plan (method/data flow,
 dependencies and acceptance). Preserve App background in the frontend document. Update the current-state and limitation
 sections as well as the dated maintenance entry. Check behavior against actual
 code and evidence; do not mark a feature complete merely because it is planned,
@@ -41,7 +45,7 @@ snapshot manifests and attribution records. Documentation cleanup must not
 destroy source data. Historical committed documents are recoverable through Git;
 the cleanup backup of uncommitted documents is outside the repository.
 
-The active B11 training handoff is the B11 section in the dataset document.
+The B11 section in the dataset document contains the last recorded training evidence. Verify the current run, dataset and authorization before following up.
 Do not recreate the retired `docs/dataset-work/` tree. Do not restart a healthy
 training run merely because its old handoff path was removed.
 
@@ -53,12 +57,7 @@ to `feature/cross-platform-navigation`, verify the remote commit, then mark the
 ticket complete. A source checkpoint does not require an App version bump or
 Release and is not a delivered phone version. Preserve unrelated dirty work.
 
-Prepare phone prereleases after P2-D, P3-C, P4-B and P5. The first P2-D user
-session is approximately 10-15 minutes. P3-A also requires an earlier developer
-device check for Keychain, file protection/backup exclusion, reopen and deletion.
-Every installation, including engineering device checks, follows the version
-checkpoint below. Human acceptance is recorded separately from automated checks;
-do not claim acceptance while awaiting the user's phone results.
+Phone prereleases follow current approved work and verified readiness, not historical P2-D/P3-C/P4-B/P5 milestones. Local data protection checks remain required where affected. Every installation follows the version checkpoint below. Human acceptance is separate from automated checks. For documentation changes based on a remote checkpoint while local work is active, use an isolated review branch/PR and reconcile before treating it as the active specification.
 
 For each completed App/shared-model version: verify, update the corresponding
 documents, commit source/lockfiles/model+mapping, create an immutable version tag
