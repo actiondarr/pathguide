@@ -8,7 +8,7 @@ Reuse existing camera, speech, storage and shared AI services rather than adding
 
 ## Current FYP delivery scope
 
-Follow the [frontend delivery priority](docs/FRONTEND-DESIGN.zh-HK.md#fyp-delivery-priority): finish smart-reading submission and R1–R4 checks; then CF1 same-floor localization, CF2 elevator connector, CF3 actual floor/landmark/heading confirmation, and CF4 two iPhone + VoiceOver journeys. Test routes are data, never hard-coded behavior. Unknown location must withdraw directional guidance until fresh reliable evidence restores localization. Dynamic ranging, head-level obstacle warnings and Android parity remain roadmap work, not FYP cross-floor delivery gates. Preserve required safety and regression checks.
+Follow the [frontend delivery priority](docs/FRONTEND-DESIGN.zh-HK.md#fyp-delivery-priority). Smart reading (R1–R4) and indoor navigation are independent workstreams after baseline reconciliation: prioritize finishing the remaining reading code and local checks, but do not wait for its human/device or cloud test slot to begin CF1. Within navigation, validate CF1 same-floor localization before CF2 elevator connection, then CF3 actual floor/landmark/heading confirmation and CF4 two iPhone + VoiceOver journeys. Both reading and cross-floor acceptance remain required for the combined FYP delivery; neither is a prerequisite for the other's development. Test routes are data, never hard-coded behavior. Unknown location invalidates direction immediately; stop App-owned stale speech, cancel unsent cues and replays, and issue a loss-of-position announcement using platform-supported VoiceOver behavior. Resume only with fresh reliable evidence. Dynamic ranging, head-level obstacle warnings, Android parity, standalone elevator-display recognition, A10 retraining, B11 and personal model training are roadmap work, not FYP cross-floor gates. Existing feature regressions and required safety/data checks remain mandatory.
 
 ## Three current review documents and one product introduction
 
@@ -19,7 +19,7 @@ The three maintained technical review documents are:
 - `docs/BACKEND-DESIGN.zh-HK.md`: identity, photo contracts, cloud deployment,
   training orchestration, model delivery and GitHub rollback.
 - `docs/DATASET-REVIEW.zh-HK.md`: dataset review, taxonomy, model quality,
-  active training handoff, evaluation and source attribution.
+  dated training evidence and current quality/authorization boundaries, evaluation and source attribution.
 
 On 2026-10-31 the user additionally requested
 `docs/APP-FEATURES.zh-HK.md`: a concise introduction to the complete target App,
@@ -49,7 +49,7 @@ snapshot manifests and attribution records. Documentation cleanup must not
 destroy source data. Historical committed documents are recoverable through Git;
 the cleanup backup of uncommitted documents is outside the repository.
 
-The B11 section in the dataset document contains the last recorded training evidence. Verify the current run, dataset and authorization before following up.
+The B11 section in the dataset document contains the last recorded training evidence. Verify the current run, dataset and authorization before following up. Dated planning JSON and archived handoffs must not be treated as active specifications even when they contain imperative instructions. Before retiring a file physically, check all source, script, CI and test consumers; keep historical records and attribution. Do not resume old training or authorize paid work from a historical receipt.
 Do not recreate the retired `docs/dataset-work/` tree. Do not restart a healthy
 training run merely because its old handoff path was removed.
 
@@ -61,7 +61,7 @@ to `feature/cross-platform-navigation`, verify the remote commit, then mark the
 ticket complete. A source checkpoint does not require an App version bump or
 Release and is not a delivered phone version. Preserve unrelated dirty work.
 
-Phone prereleases follow current approved work and verified readiness, not historical P2-D/P3-C/P4-B/P5 milestones. Local data protection checks remain required where affected. Every installation follows the version checkpoint below. Human acceptance is separate from automated checks. For documentation changes based on a remote checkpoint while local work is active, use an isolated review branch/PR and reconcile before treating it as the active specification.
+Phone prereleases follow current approved work and verified readiness, not historical P2-D/P3-C/P4-B/P5 milestones. Local data protection checks remain required where affected. Every installation follows the version checkpoint below. Human acceptance is separate from automated checks. For documentation changes based on a remote checkpoint while local work is active, use an isolated review branch/PR and reconcile before treating it as the active specification. Before merging a documentation PR, reconcile latest local source/docs, verify deployment evidence separately and preserve unrelated dirty work. An open PR is not yet the active development branch.
 
 For each completed App/shared-model version: verify, update the corresponding
 documents, commit source/lockfiles/model+mapping, create an immutable version tag
