@@ -315,7 +315,11 @@ void main() {
         await tapLabel(tester, '行近時入口喺你邊一側');
         await tapLabel(tester, side);
         await tapLabel(tester, '確認記低');
-        await waitFor(tester, find.text('已記低 $name'));
+        await waitFor(tester, find.text('已記錄 $name 入口'));
+        expect(find.text('由目前位置繼續錄路'), findsOneWidget);
+        expect(find.text('返回其他已錄位置繼續'), findsOneWidget);
+        expect(find.text('完成並儲存路網'), findsOneWidget);
+        expect(find.text('完成錄路'), findsNothing);
         expect(cameraSequence, capturesBefore + 1);
       }
 
@@ -394,11 +398,27 @@ void main() {
       await waitFor(tester, find.text('已記低店招「書局」。'));
       recognized = ['優惠', '書店'];
       await door('書店', '右邊', aliases: '書局');
+      await tapLabel(tester, '返回其他已錄位置繼續');
+      Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('已記錄 書店 入口'), findsOneWidget);
+      await tapLabel(tester, '由目前位置繼續錄路');
+      await waitFor(tester, find.text('已記低 書店'));
       await more('由已錄位置繼續');
       await tapLabel(tester, 'KFC 分叉，由萬寧行過嚟嘅方向');
       await approach('直行');
       recognized = [];
       await door('眼鏡舖', '左邊');
+      await tapLabel(tester, '完成並儲存路網');
+      await waitFor(tester, find.text('相機讀到 書局 OCR'));
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '儲存路網'))
+            .onPressed,
+        isNull,
+      );
+      await tapLabel(tester, '返回錄路');
+      await tapLabel(tester, '開啟錄路相機');
       await more('加起點');
       await waitFor(tester, find.text('起點名稱'));
       expect(tester.widget<TextField>(field('起點名稱')).controller!.text, isEmpty);
@@ -468,6 +488,88 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'a confirmed shop entrance can save immediately if no signs need review',
+    (tester) async {
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('mall-door-save-'),
+      ))!;
+      addTearDown(() => root.delete(recursive: true));
+      final store = (await tester.runAsync(
+        () => MallStore.open(root: root, vault: TestVault()),
+      ))!;
+      final draft =
+          MallRecording(id: 'notices', name: '測試商場', floor: MallFork.floor)
+            ..recordStart(
+              name: '入口',
+              facing: '向前',
+              capture: mallCapture('notices', 20),
+            );
+      final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
+          .readAsBytesSync();
+      var sequence = 0;
+      final native = RouteNativeFixture()
+        ..changeCapture = (result) => photoReply(result, grid, ++sequence);
+      native.attach();
+      addTearDown(native.detach);
+      const vision = MethodChannel('hk.pathguide/route_landmark');
+      native.messenger.setMockMethodCallHandler(
+        vision,
+        (call) async => call.method == 'cancel'
+            ? null
+            : analyzeReply(
+                Map<String, Object?>.from(call.arguments as Map),
+                Uint8List.fromList([sequence, 1, 2]),
+              ),
+      );
+      addTearDown(
+        () => native.messenger.setMockMethodCallHandler(vision, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push<MallSavedMap>(
+                  MaterialPageRoute(
+                    builder: (_) => MallRecordPage(
+                      settings: AppSettings.memory(),
+                      recording: draft,
+                      store: store,
+                      previewBuilder: (_) => const SizedBox(),
+                    ),
+                  ),
+                ),
+                child: const Text('開錄路頁'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tapLabel(tester, '開錄路頁');
+      await tapLabel(tester, '開啟錄路相機');
+      await tapLabel(tester, '直行');
+      await tapLabel(tester, '拍沿路相');
+      await waitFor(tester, find.text('拍店門'));
+      await tapLabel(tester, '拍店門');
+      await waitFor(tester, field('店名'));
+      await fill(tester, '店名', '藥房');
+      await tapLabel(tester, '行近時入口喺你邊一側');
+      await tapLabel(tester, '右邊');
+      await tapLabel(tester, '確認記低');
+      await waitFor(tester, find.text('已記錄 藥房 入口'));
+      await tapLabel(tester, '完成並儲存路網');
+      await waitFor(tester, find.text('開錄路頁'));
+      expect(find.text('覆核店招'), findsNothing);
+      final saved = (await tester.runAsync(
+        () async => store.read((await store.list()).single),
+      ))!;
+      expect(saved.map.search('藥房'), hasLength(1));
+      expect(saved.map.segments, hasLength(1));
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );

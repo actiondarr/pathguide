@@ -34,7 +34,7 @@ class MallRecordPage extends StatefulWidget {
 class _MallRecordPageState extends State<MallRecordPage> {
   late final _camera = MallCamera()..addListener(_changed);
   bool _busy = false, _reviewing = false, _wasRunning = false;
-  String? _notice;
+  String? _notice, _recordedDoorName;
   MallRecording get draft => widget.recording;
   AppSettings get settings => widget.settings;
   String t(String zh, String en) => mallText(settings, zh, en);
@@ -43,6 +43,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
     if (!mounted) return;
     if (_wasRunning && !_camera.running) {
       final unfinished = draft.direction != null;
+      _recordedDoorName = null;
       draft.interruptCapture();
       if (unfinished) {
         _notice = t(
@@ -145,6 +146,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
           capture: image,
           existingNodeId: values.existingNodeId,
         );
+        _recordedDoorName = null;
         if (!_camera.running) {
           draft.interruptCapture();
           _notice = t(
@@ -166,6 +168,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
           existingNodeId: values.existingNodeId,
           door: values.door,
         );
+        _recordedDoorName = values.door?.name;
       }
     });
   }
@@ -211,7 +214,10 @@ class _MallRecordPageState extends State<MallRecordPage> {
       ),
     );
     if (!mounted || !_camera.running || value == null) return;
-    await _act(() => draft.continueFrom(value));
+    await _act(() {
+      draft.continueFrom(value);
+      _recordedDoorName = null;
+    });
   }
 
   Future<void> _photographSign() async {
@@ -411,6 +417,28 @@ class _MallRecordPageState extends State<MallRecordPage> {
         ),
       ];
     }
+    final doorName = _recordedDoorName;
+    if (direction == null && doorName != null) {
+      return [
+        _nextStep('已記錄 $doorName 入口', 'Recorded the entrance to $doorName'),
+        _button(
+          '由目前位置繼續錄路',
+          'Continue recording from here',
+          () => setState(() => _recordedDoorName = null),
+          filled: true,
+        ),
+        _button(
+          '返回其他已錄位置繼續',
+          'Continue from another recorded position',
+          _continueFrom,
+        ),
+        _button(
+          '完成並儲存路網',
+          'Finish and save map',
+          () => _finishRecording(saveIfReady: true),
+        ),
+      ];
+    }
     final name = draft.node(incoming)!.name;
     return [
       Text(t('已記低 $name', 'Recorded $name')),
@@ -493,16 +521,11 @@ class _MallRecordPageState extends State<MallRecordPage> {
               : () => _camera.start(draft.id, draft.baseRevision + 1),
           filled: true,
         ),
-      if (!cameraBusy && draft.hasStart && draft.direction == null)
-        _button(
-          '完成錄路',
-          'Finish recording',
-          () => _act(() async {
-            if (await _camera.stop() && mounted) {
-              setState(() => _reviewing = true);
-            }
-          }),
-        ),
+      if (!cameraBusy &&
+          draft.hasStart &&
+          draft.direction == null &&
+          _recordedDoorName == null)
+        _button('完成錄路', 'Finish recording', _finishRecording),
       if (_camera.running && draft.approaches.isNotEmpty)
         TextButton.icon(
           onPressed: _busy ? null : _moreRecordingActions,
@@ -510,6 +533,24 @@ class _MallRecordPageState extends State<MallRecordPage> {
           label: Text(t('更多操作', 'More actions')),
         ),
     ];
+  }
+
+  Future<void> _finishRecording({bool saveIfReady = false}) => _act(() async {
+    if (!await _camera.stop() || !mounted) return;
+    // Keep the review page available for recovery if the write fails.
+    setState(() => _reviewing = true);
+    if (saveIfReady &&
+        draft.pendingSigns.every((sign) => sign.confirmedName != null)) {
+      await _saveRecording();
+    }
+  });
+
+  Future<void> _saveRecording() async {
+    for (final sign in draft.pendingSigns.toList()) {
+      draft.reviewSign(sign.id, sign.confirmedName!);
+    }
+    final saved = await widget.store.saveRecording(draft);
+    if (mounted) Navigator.pop(context, saved);
   }
 
   List<Widget> _review() {
@@ -560,15 +601,7 @@ class _MallRecordPageState extends State<MallRecordPage> {
       _button(
         '儲存路網',
         'Save map',
-        readyToSave
-            ? () => _act(() async {
-                for (final sign in signs.toList()) {
-                  draft.reviewSign(sign.id, sign.confirmedName!);
-                }
-                final saved = await widget.store.saveRecording(draft);
-                if (mounted) Navigator.pop(context, saved);
-              })
-            : null,
+        readyToSave ? () => _act(_saveRecording) : null,
         filled: true,
       ),
       _button(
