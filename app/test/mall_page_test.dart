@@ -537,12 +537,16 @@ void main() {
       final grid = File('test/fixtures/route_camera/synthetic-detail-grid.jpg')
           .readAsBytesSync();
       var sequence = 0, compared = 0, activeReference = 0, textRequests = 0;
+      var noFramePolls = 0;
       var walkingStatus = 'denied';
       (int, int)? next;
       final native = RouteNativeFixture()
         ..changeCapture = (result) {
           final sample = next;
-          if (sample == null) return {'status': 'no_frame'};
+          if (sample == null) {
+            noFramePolls++;
+            return {'status': 'no_frame'};
+          }
           next = null;
           activeReference = sample.$1;
           final reply = photoReply(result, grid, ++sequence, steps: sample.$2);
@@ -643,7 +647,16 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      await tester.pump(const Duration(milliseconds: 801));
+      await tester.pumpAndSettle();
+      expect(noFramePolls, greaterThan(0));
+      expect(textRequests, 0);
       await frame(1, 0);
+      expect(
+        textRequests,
+        1,
+        reason: 'An empty poll must not use the OCR slot.',
+      );
       await frame(1, 0);
       expect(announcements.where((s) => s.contains('步行訊號未能使用')), hasLength(1));
       expect(announcements.any((s) => s.contains('開始去')), isFalse);

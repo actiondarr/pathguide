@@ -101,63 +101,68 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     required Map<String, Uint8List> entranceImages,
     required bool hasSigns,
   }) {
-    final readText =
-        hasSigns &&
-        (_lastTextAt == null ||
-            now - _lastTextAt! >= const Duration(seconds: 2));
-    if (readText) _lastTextAt = now;
-    return _capture((capture, at) async {
-      if (now - at > MallNavigation.maximumFrameAge) return null;
-      final distances = await _analyzer.compare(
-        capture.analysis.feature,
-        references.values.toList(growable: false),
-      );
-      final fields = capture.frame.observation;
-      final byView = Map<String, double>.fromIterables(
-        references.keys,
-        distances,
-      );
-      final motion = fields['stationaryHostSeconds'],
-          captured = fields['capturedHostSeconds'];
-      final still =
-          motion is num &&
-              motion.isFinite &&
-              captured is num &&
-              motion >= 0 &&
-              captured >= motion &&
-              captured - motion <= 0.30
-          ? motion.toDouble()
-          : null;
-      String? aligned;
-      if (still != null) {
-        final (id, _) = MallNavigation.matchViews(byView, entranceImages.keys);
-        if (id != null) {
-          final layout = _entranceLayouts[id] ??=
-              await MallEntranceAlignment.decode(entranceImages[id]!);
-          final live = await MallEntranceAlignment.decode(capture.frame.bytes);
-          if (layout.matches(live)) aligned = id;
+    return _capture(
+      (capture, at) async {
+        if (now - at > MallNavigation.maximumFrameAge) return null;
+        final distances = await _analyzer.compare(
+          capture.analysis.feature,
+          references.values.toList(growable: false),
+        );
+        final fields = capture.frame.observation;
+        final byView = Map<String, double>.fromIterables(
+          references.keys,
+          distances,
+        );
+        final motion = fields['stationaryHostSeconds'],
+            captured = fields['capturedHostSeconds'];
+        final still =
+            motion is num &&
+                motion.isFinite &&
+                captured is num &&
+                motion >= 0 &&
+                captured >= motion &&
+                captured - motion <= 0.30
+            ? motion.toDouble()
+            : null;
+        String? aligned;
+        if (still != null) {
+          final (id, _) = MallNavigation.matchViews(
+            byView,
+            entranceImages.keys,
+          );
+          if (id != null) {
+            final layout = _entranceLayouts[id] ??=
+                await MallEntranceAlignment.decode(entranceImages[id]!);
+            final live = await MallEntranceAlignment.decode(
+              capture.frame.bytes,
+            );
+            if (layout.matches(live)) aligned = id;
+          }
         }
-      }
-      return (
-        observation: MallObservation(
-          sequence: fields['sequence'] as int,
-          capturedAt: at,
-          distances: byView,
-          stationarySample: still,
-          alignedEntranceView: aligned,
-          text: capture.analysis.text,
-          walkingSteps: fields['walkingSteps'] is int
-              ? fields['walkingSteps'] as int
-              : null,
-        ),
-        walkingStatus: fields['walkingStatus'] as String?,
-      );
-    }, includeText: readText);
+        return (
+          observation: MallObservation(
+            sequence: fields['sequence'] as int,
+            capturedAt: at,
+            distances: byView,
+            stationarySample: still,
+            alignedEntranceView: aligned,
+            text: capture.analysis.text,
+            walkingSteps: fields['walkingSteps'] is int
+                ? fields['walkingSteps'] as int
+                : null,
+          ),
+          walkingStatus: fields['walkingStatus'] as String?,
+        );
+      },
+      includeText: hasSigns,
+      navigation: true,
+    );
   }
 
   Future<T?> _capture<T>(
     Future<T?> Function(MallCapture capture, Duration capturedAt) use, {
     bool includeText = false,
+    bool navigation = false,
   }) async {
     if (_disposed || !running || _capturing) return null;
     final epoch = _epoch;
@@ -174,7 +179,20 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
       if (!await RouteFrameQuality.usable(frame) || _epoch != epoch) {
         return null;
       }
-      final analysis = await _analyzer.analyze(frame, includeText: includeText);
+      final readyAt = now;
+      if (navigation && readyAt - capturedAt > MallNavigation.maximumFrameAge) {
+        return null;
+      }
+      var readText = includeText;
+      if (navigation && readText) {
+        // Only a usable frame sent for OCR consumes a scanning interval.
+        final lastTextAt = _lastTextAt;
+        readText =
+            lastTextAt == null ||
+            readyAt - lastTextAt >= const Duration(seconds: 2);
+        if (readText) _lastTextAt = readyAt;
+      }
+      final analysis = await _analyzer.analyze(frame, includeText: readText);
       if (_epoch != epoch) return null;
       final value = await use(MallCapture(frame, analysis), capturedAt);
       return _epoch == epoch && !_disposed ? value : null;

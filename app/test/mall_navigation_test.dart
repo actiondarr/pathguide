@@ -510,5 +510,29 @@ void main() {
     stationary.see(signs[b.id]!.viewId, 0);
     stationary.see(joined.endViewId, 4);
     expect(stationary.navigation.lastConfirmed?.id, start.nodeId);
+
+    // A closer approach image must supersede the earlier sign pair. Turning
+    // the camera towards the junction without walking cannot confirm it.
+    final stopped = startTrip();
+    stopped.see(signs[a.id]!.viewId, 2);
+    stopped.see(signs[b.id]!.viewId, 5);
+    stopped.see(joined.approachViewId, 8);
+    expect(stopped.navigation.cue.kind, MallCueKind.prepareTurn);
+    stopped.see(joined.endViewId, 8);
+    expect(stopped.navigation.cue.direction, isNull);
+    expect(stopped.navigation.lastConfirmed?.id, start.nodeId);
+
+    // The closer photo also has its own timestamp. A slower walk can still
+    // reach the junction after the earlier sign pair has expired.
+    final slow = startTrip();
+    slow.see(signs[a.id]!.viewId, 2);
+    slow.see(signs[b.id]!.viewId, 5);
+    slow.now += const Duration(seconds: 3);
+    slow.see(joined.approachViewId, 8);
+    slow.now += const Duration(seconds: 4);
+    slow.see(joined.endViewId, 11);
+    expect(slow.navigation.cue.kind, MallCueKind.turn);
+    expect(slow.navigation.cue.direction, MallDirection.right);
+    expect(slow.navigation.lastConfirmed?.id, f.corridor.toId);
   });
 }

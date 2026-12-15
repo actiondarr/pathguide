@@ -45,7 +45,12 @@ class MallObservation {
   final List<String> text;
 }
 
-typedef _Approach = ({MallSegment edge, Duration time, int? steps});
+typedef _Approach = ({
+  MallSegment edge,
+  Duration time,
+  int? steps,
+  bool fromSigns,
+});
 
 /// Shared by live iPhone observations and deterministic replays. Only the
 /// recorded start pose and direction-specific sequences can establish position.
@@ -324,7 +329,12 @@ class MallNavigation {
         !_motionSince(prior.steps, frame.walkingSteps)) {
       return;
     }
-    _approach = (edge: edge, time: frame.capturedAt, steps: frame.walkingSteps);
+    _approach = (
+      edge: edge,
+      time: frame.capturedAt,
+      steps: frame.walkingSteps,
+      fromSigns: true,
+    );
     if (!_requiresAnchor) _lastSeenAt = frame.capturedAt;
   }
 
@@ -406,12 +416,16 @@ class MallNavigation {
     _signCandidate = null;
     final previous = _approach;
     if (!differentView && previous == null) return;
+    // A direct approach photo starts its own movement baseline. Earlier
+    // progress between shop signs cannot count as walking past this photo.
     if (previous?.edge.id != edge.id ||
+        previous?.fromSigns == true ||
         (previous?.steps == null && frame.walkingSteps != null)) {
       _approach = (
         edge: edge,
         time: frame.capturedAt,
         steps: frame.walkingSteps,
+        fromSigns: false,
       );
     }
     // Repeated matches at the same view cannot create or extend a preview
