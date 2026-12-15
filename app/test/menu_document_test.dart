@@ -116,7 +116,7 @@ void main() {
   });
   test('deduplication does not erase conflicting price readings', () {
     final d = parseMenu([
-      line('三文治'),
+      line('三文治', w: .49),
       line('雙拼 \$3', x: .7, y: .14, w: .18),
       line('雙拼 \$33', x: .7, y: .14, w: .18),
     ], pages: 1);
@@ -149,8 +149,8 @@ void main() {
   test('joins a detected currency symbol and full-width amount without changing raw OCR', () {
     final d = parseMenu(
       [
-        line('三文治'),
-        line('單拼', x: .7, w: .07),
+        line('三文治', w: .49),
+        line('單拼', x: .7, w: .07, h: .023),
         line('＄', x: .82, w: .015, h: .02),
         line('３１', x: .845, w: .05, h: .02),
       ],
@@ -202,7 +202,7 @@ void main() {
     'conflicting readings of one variant never become a confirmed price',
     () {
       final d = parseMenu([
-        line('三文治'),
+        line('三文治', w: .49),
         line('雙拼 \$3', x: .7, y: .14, w: .18),
         line('雙拼 \$33', x: .7, y: .14, w: .18),
       ], pages: 1);
@@ -252,15 +252,81 @@ void main() {
     expect(d.original, contains('中式飯類'));
     expect(d.search('不存在的菜式'), isEmpty);
   });
+  test(
+    'pairs variants across dish names, option labels and column positions',
+    () {
+      for (final (name, first, second, x) in [
+        ('燒味飯', '單拼', '雙拼', .67),
+        ('牛腩鍋', '一人份', '兩人份', .58),
+        ('House Blend', 'S', 'L', .48),
+      ]) {
+        final doc = parseMenu([
+          line(name, x: x - .34, w: .2, h: .04),
+          line('$first \$31', x: x, w: .14, h: .026),
+          line('$second \$53', x: x, y: .16, w: .14, h: .025),
+        ], pages: 1);
+        final dish = doc.search(name).single;
+        expect(dish.text, contains('$first \$31'), reason: name);
+        expect(dish.text, contains('$second \$53'), reason: name);
+        expect(dish.prices, [r'$31', r'$53'], reason: name);
+      }
+    },
+  );
+
+  test(
+    'a new dish ends the previous variant block even when the OCR rows drift',
+    () {
+      final doc = parseMenu([
+        line('三文治', x: .1, w: .45, h: .04),
+        line(r'單拼 $31', x: .7, w: .16, h: .025),
+        line(r'雙拼 $33', x: .7, y: .16, w: .16, h: .025),
+        line('番茄/芝士/蘑菇薄餅', x: .25, y: .235, w: .30, h: .04),
+        line(r'雙拼 $53', x: .7, y: .23, w: .16, h: .025),
+        line(r'三拼 $65', x: .7, y: .29, w: .16, h: .025),
+      ], pages: 1);
+      expect(doc.search('三文治').single.prices, [r'$31', r'$33']);
+      expect(doc.search('薄餅').single.prices, [r'$53', r'$65']);
+    },
+  );
+
+  test('independent menu columns and pages keep their prices separate', () {
+    final doc = parseMenu([
+      line('麵包', w: .18, h: .04),
+      line(r'咖啡 $32', x: .65, w: .15, h: .026),
+      line(r'紅茶 $25', x: .65, y: .15, w: .15, h: .026),
+      line(r'小份 $38', x: .65, w: .12, h: .02, page: 2),
+      line(r'大份 $68', x: .65, y: .16, w: .12, h: .02, page: 2),
+    ], pages: 2);
+    expect(doc.search('麵包').single.prices, isEmpty);
+    expect(doc.search('咖啡').single.prices, [r'$32']);
+    expect(doc.search('紅茶').single.prices, [r'$25']);
+    expect(doc.search('小份').single.page, 2);
+  });
+
+  test('a heading with punctuation cannot become a dish or an option', () {
+    final doc = parseMenu([
+      line('飲 品：', h: .04, w: .40),
+      line(r'咖啡 $32', y: .1, x: .62, w: .20, h: .025),
+      line(r'紅茶 $25', y: .15, x: .62, w: .20, h: .025),
+      line('麵包', y: .3, w: .4, h: .04),
+      line('飲品：', x: .64, y: .3, w: .2, h: .025),
+      line(r'奶茶 $33', x: .64, y: .35, w: .2, h: .025),
+    ], pages: 1);
+    expect(doc.search('飲品'), isEmpty);
+    expect(doc.search('麵包').single.prices, isEmpty);
+    expect(doc.search('咖啡').single.prices, [r'$32']);
+    expect(doc.search('奶茶').single.section, '飲品');
+  });
+
   test('missing variant price stays unknown and never borrows the next section price', () {
     final d = parseMenu([
-      line('三文治', y: .1),
-      line('單拼', x: .7, y: .1, w: .08),
-      line('雙拼', x: .7, y: .16, w: .08),
-      line('\$33', x: .85, y: .16, w: .07),
-      line('多士餐/方包', y: .3),
-      line('單拼', x: .7, y: .3, w: .08),
-      line('\$26', x: .85, y: .3, w: .07),
+      line('三文治', y: .1, w: .49),
+      line('單拼', x: .7, y: .1, w: .08, h: .024),
+      line('雙拼', x: .7, y: .16, w: .08, h: .024),
+      line('\$33', x: .83, y: .16, w: .07),
+      line('多士餐/方包', y: .3, w: .49),
+      line('單拼', x: .7, y: .3, w: .08, h: .024),
+      line('\$26', x: .83, y: .3, w: .07),
     ], pages: 1);
     final sandwich = d.search('三文治').single;
     expect(sandwich.text, contains('單拼價錢未能確認'));
@@ -403,9 +469,9 @@ void main() {
       final d = parseMenu([
         line('叉燒飯', w: .2),
         line(r'$45', x: .4, confidence: .3),
-        line('三文治', y: .3),
-        line('雙拼', x: .7, y: .3, w: .08),
-        line(r'$33', x: .85, y: .3, w: .07, confidence: .3),
+        line('三文治', y: .3, w: .49),
+        line('雙拼', x: .7, y: .3, w: .08, h: .024),
+        line(r'$33', x: .83, y: .3, w: .07, confidence: .3),
       ], pages: 1);
       for (final name in ['叉燒飯', '三文治']) {
         final entry = d.search(name).single;

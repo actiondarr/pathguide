@@ -14,7 +14,7 @@ struct MenuOCRLine {
 }
 
 struct MenuOCR {
-  static let version = "2026-10-23.price-crops.1"
+  static let version = "2026-12-14.layout-crops.1"
   static func recognize(_ image: CGImage, cancelled: () -> Bool,
                         publish: (VNRecognizeTextRequest) -> Void, general: Bool = false) throws -> [MenuOCRLine] {
     // Horizontal overlapping regions retain full dish-to-price rows. Splitting
@@ -87,25 +87,7 @@ struct MenuOCR {
     // Price circles and small coloured numerals need a separate contextual pass.
     // Keep their label and add a white border; isolated numerals can be rotated
     // or misread by OCR. Never manufacture a currency symbol from a bare number.
-    var regionsToRead: [CGRect] = []
-    let anchors = lines.sorted { priority($0.text) > priority($1.text) }
-    for line in anchors {
-      let option = priority(line.text) == 2
-      let numeric = line.text.range(of: #"^(?:HK\s*)?[$＄﹩]?[0-9０-９]+(?:[.,．][0-9０-９]+)?$"#, options: .regularExpression) != nil
-      let dish = line.text.count < 32 && line.text.range(of: "飯|麵|米線|三文治|多士|脆豬|扒") != nil
-      guard option || numeric || dish else { continue }
-      if !option && lines.contains(where: { explicitMoney($0.text) != nil &&
-        abs($0.box.midY - line.box.midY) < max($0.box.height, line.box.height) * 0.65 &&
-        $0.box.minX >= line.box.maxX - 0.02 }) { continue }
-      let left = option ? max(0, line.box.minX - 0.08) : max(0, min(0.68, line.box.maxX - 0.10))
-      let height = max(0.065, line.box.height * 2.4)
-      let region = CGRect(x: left, y: max(0, line.box.midY - height / 2),
-        width: 1 - left, height: min(height, 1 - max(0, line.box.midY - height / 2)))
-      if regionsToRead.contains(where: { abs($0.midY - region.midY) < 0.018 && abs($0.minX - region.minX) < 0.12 }) { continue }
-      regionsToRead.append(region)
-      if regionsToRead.count >= 18 { break }
-    }
-    for region in regionsToRead {
+    for region in priceRegions(lines) {
       if cancelled() { throw CancellationError() }
       let pixels = CGRect(x: region.minX * CGFloat(image.width), y: region.minY * CGFloat(image.height),
         width: region.width * CGFloat(image.width), height: region.height * CGFloat(image.height)).integral
@@ -149,21 +131,61 @@ struct MenuOCR {
           if let price = explicitMoney(text) {
             if let oldPrice = explicitMoney(old.text), oldPrice != price {
               lines[index] = MenuOCRLine(text: "價錢辨識有分歧，請重拍", box: box, confidence: 0)
-            } else { lines[index] = next }
+            } else if explicitMoney(old.text) != nil || numericMarker(old.text) {
+              lines[index] = next
+            }
           }
         } else { lines.append(next) }
       }
     }
     return lines
   }
-  private static func priority(_ text: String) -> Int {
-    compact(text).range(of: "^(單拼|雙拼|三拼)", options: .regularExpression) != nil ? 2 : 1
+  static func priceRegions(_ lines: [MenuOCRLine]) -> [CGRect] {
+    let amounts = lines.filter { explicitMoney($0.text) != nil }
+    func priority(_ line: MenuOCRLine) -> Int {
+      if numericMarker(line.text) { return 0 }
+      return line.box.midX >= 0.5 ? 1 : 2
+    }
+    let anchors = lines.sorted {
+      let lhs = priority($0), rhs = priority($1)
+      if lhs != rhs { return lhs < rhs }
+      if $0.box.midY != $1.box.midY { return $0.box.midY < $1.box.midY }
+      return $0.box.minX < $1.box.minX
+    }
+    var regions: [CGRect] = []
+    for line in anchors {
+      let numeric = numericMarker(line.text)
+      let box = line.box
+      let horizontalLabel = box.width >= box.height &&
+        box.width <= 0.65 && line.text.unicodeScalars.contains(where: CharacterSet.letters.contains)
+      guard numeric || horizontalLabel else { continue }
+      guard !amounts.contains(where: { abs($0.box.midY - box.midY) < max($0.box.height, box.height) * 0.65 &&
+        $0.box.minX >= box.maxX - 0.02 && $0.box.minX - box.maxX <= box.height * 5 }) else { continue }
+      let start = numeric ? box.minX - 0.08 : min(box.minX, box.maxX - 0.10)
+      let left = max(0, min(0.85, start))
+      let height = max(0.065, box.height * 2.4)
+      let top = max(0, box.midY - height / 2)
+      let region = CGRect(x: left, y: top, width: 1 - left, height: min(height, 1 - top))
+      if regions.contains(where: { abs($0.midY - region.midY) < 0.018 &&
+        abs($0.minX - region.minX) < 0.12 }) { continue }
+      regions.append(region)
+      if regions.count == 18 { break }
+    }
+    return regions
+  }
+  private static func numericMarker(_ text: String) -> Bool {
+    normalizedAmount(text).range(of: #"^(?:HK\$|\$|(?:HK\$|\$)?[0-9]+(?:[.,][0-9]+)?)$"#,
+                                  options: .regularExpression) != nil
+  }
+  private static func normalizedAmount(_ text: String) -> String {
+    compact(text).applyingTransform(.fullwidthToHalfwidth, reverse: false)?
+      .replacingOccurrences(of: "﹩", with: "$") ?? compact(text)
   }
   private static func compact(_ text: String) -> String {
     text.replacingOccurrences(of: "＄", with: "$").filter { !$0.isWhitespace }
   }
   private static func explicitMoney(_ text: String) -> String? {
-    let value = compact(text)
+    let value = normalizedAmount(text)
     return value.range(of: #"^(?:HK\$|\$)\d+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil ? value : nil
   }
   private static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {

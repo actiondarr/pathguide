@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'package:pathguide/ui/app_shell.dart';
 import 'package:pathguide/ui/app_theme.dart';
 import 'package:pathguide/ui/demo_page.dart';
 import 'package:pathguide/vision/vision_preview.dart';
+import 'package:pathguide/vision/question_intent.dart';
 
 void main() {
   late Directory models;
@@ -181,6 +183,7 @@ void main() {
     AppSection initialSection = AppSection.visionDiagnostics,
     AppSettings? settings,
     bool automatic = true,
+    QuestionInterpreter? questionInterpreter,
   }) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox());
@@ -206,32 +209,40 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('test-preview'),
-        child: PathGuideApp(
-          initialMode: initialMode,
-          initialSection: initialSection,
-          settings: settings,
-          theme: screenshotDirectory.isEmpty
-              ? null
-              : buildAppTheme().copyWith(
-                  textTheme: buildAppTheme().textTheme.apply(
-                    fontFamily: 'PathGuidePreview',
-                  ),
-                  primaryTextTheme: buildAppTheme().primaryTextTheme.apply(
-                    fontFamily: 'PathGuidePreview',
-                  ),
-                  segmentedButtonTheme: SegmentedButtonThemeData(
-                    style: buildAppTheme().segmentedButtonTheme.style?.copyWith(
-                      textStyle: const WidgetStatePropertyAll(
-                        TextStyle(
+        child: questionInterpreter != null
+            ? MaterialApp(
+                home: DemoPage(
+                  initialMode: initialMode,
+                  settings: settings ?? AppSettings.memory(),
+                  questionInterpreter: questionInterpreter,
+                ),
+              )
+            : PathGuideApp(
+                initialMode: initialMode,
+                initialSection: initialSection,
+                settings: settings,
+                theme: screenshotDirectory.isEmpty
+                    ? null
+                    : buildAppTheme().copyWith(
+                        textTheme: buildAppTheme().textTheme.apply(
                           fontFamily: 'PathGuidePreview',
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
+                        ),
+                        primaryTextTheme: buildAppTheme().primaryTextTheme
+                            .apply(fontFamily: 'PathGuidePreview'),
+                        segmentedButtonTheme: SegmentedButtonThemeData(
+                          style: buildAppTheme().segmentedButtonTheme.style
+                              ?.copyWith(
+                                textStyle: const WidgetStatePropertyAll(
+                                  TextStyle(
+                                    fontFamily: 'PathGuidePreview',
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-        ),
+              ),
       ),
     );
     await tester.pump();
@@ -1229,7 +1240,7 @@ void main() {
     await start(tester, initialSection: AppSection.home);
     expect(find.text('即時物件辨識'), findsOneWidget);
     expect(find.text('路線導航'), findsOneWidget);
-    expect(find.text('閱讀文字'), findsOneWidget);
+    expect(find.text('AI 智能閱讀'), findsOneWidget);
     expect(visionCalls, isEmpty);
     await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
@@ -1237,18 +1248,16 @@ void main() {
     await expectLater(tester, meetsGuideline(textContrastGuideline));
     semantics.dispose();
     await capture(tester, 'task-home');
-    await tester.tap(find.text('閱讀文字'));
+    await tester.tap(find.text('AI 智能閱讀'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('略過說明'));
-    await tester.pumpAndSettle();
-    expect(find.text('閱讀文字'), findsOneWidget);
+    expect(find.text('AI 智能閱讀'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(visionCalls, isEmpty);
     await close(tester);
   });
 
-  void questionFrame(double x) {
+  void questionFrame(double x, {int? observedAtMs}) {
     ServicesBinding.instance.channelBuffers.push(
       'hk.pathguide/vision/frame',
       const StandardMethodCodec().encodeSuccessEnvelope({
@@ -1257,6 +1266,7 @@ void main() {
         ],
         'frameWidth': 1280,
         'frameHeight': 720,
+        'observedAtMs': ?observedAtMs,
       }),
       (_) {},
     );
@@ -1356,6 +1366,250 @@ void main() {
         speechCalls.lastWhere((c) => c.method == 'speak').arguments,
         '畫面中央，垃圾桶',
       );
+      await close(tester);
+    },
+  );
+
+  const naturalQuestion = '唔該幫我睇吓左手邊有啲乜嘢';
+  const personInFrame = {'intent': 'objects', 'labelId': 6, 'region': 'left'};
+  const binInFrame = {'intent': 'objects', 'labelId': 7, 'region': 'left'};
+
+  Future<void> enterNaturalQuestion(WidgetTester tester, String text) async {
+    await tester.tap(find.text('問一下'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), text);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> consentToQuestion(WidgetTester tester) async {
+    final button = find.text('同意傳送問題文字');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Ask routes a natural text variant to a local YOLO answer after explicit consent',
+    (tester) async {
+      final questions = <String>[];
+      await start(
+        tester,
+        questionInterpreter: (text, current) async {
+          questions.add(text);
+          expect(current(), isTrue);
+          return binInFrame;
+        },
+      );
+      questionFrame(.15, observedAtMs: DateTime.now().millisecondsSinceEpoch);
+      await tester.pump();
+      await enterNaturalQuestion(tester, naturalQuestion);
+      expect(questions, isEmpty);
+      expect(find.text(naturalQuestion), findsOneWidget);
+      final decline = find.text('取消傳送');
+      await tester.ensureVisible(decline);
+      await tester.tap(decline);
+      await tester.pumpAndSettle();
+      expect(questions, isEmpty);
+      await tester.enterText(find.byType(TextField), '左手邊嗰度有冇垃圾桶呀');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      speechCalls.clear();
+      await consentToQuestion(tester);
+      expect(questions, ['左手邊嗰度有冇垃圾桶呀']);
+      expect(
+        speechCalls.where((c) => c.method == 'speak').map((c) => c.arguments),
+        ['畫面左邊，垃圾桶'],
+      );
+      await close(tester);
+    },
+  );
+
+  for (final (name, outcome, notice) in [
+    ('ambiguity', const {'intent': 'clarify'}, '請講清楚'),
+    ('unsupported', const {'intent': 'unsupported'}, '超出畫面物件'),
+    (
+      'illegal action',
+      const {'intent': 'objects', 'labelId': 7, 'region': 'forward'},
+      '暫時未能分析',
+    ),
+    ('offline', 'unavailable', '暫時未能分析'),
+    ('quota', 'resource-exhausted', '額度暫不可用'),
+    ('deadline', 'deadline-exceeded', '暫時未能分析'),
+  ]) {
+    testWidgets('Ask handles $name and still allows the offline buttons', (
+      tester,
+    ) async {
+      await start(
+        tester,
+        questionInterpreter: (text, current) async {
+          if (outcome is String) {
+            throw FirebaseFunctionsException(code: outcome, message: 'private');
+          }
+          return outcome;
+        },
+      );
+      questionFrame(.15, observedAtMs: DateTime.now().millisecondsSinceEpoch);
+      await tester.pump();
+      await enterNaturalQuestion(tester, naturalQuestion);
+      speechCalls.clear();
+      await consentToQuestion(tester);
+      expect(find.textContaining(notice), findsOneWidget);
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      final offline = find.text('左邊有咩？');
+      await tester.ensureVisible(offline);
+      await tester.tap(offline);
+      await tester.pumpAndSettle();
+      expect(
+        speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+        '畫面左邊，垃圾桶',
+      );
+      await close(tester);
+    });
+  }
+
+  for (final action in ['cancel', 'turn and return', 'expire']) {
+    testWidgets('Ask discards a reply arriving after $action', (tester) async {
+      final pending = Completer<Object?>();
+      bool Function()? isCurrent;
+      await start(
+        tester,
+        questionInterpreter: (_, current) {
+          isCurrent = current;
+          return pending.future;
+        },
+      );
+      final captured = DateTime.now().millisecondsSinceEpoch - 30;
+      questionFrame(.15, observedAtMs: captured);
+      await tester.pump();
+      await enterNaturalQuestion(tester, naturalQuestion);
+      await consentToQuestion(tester);
+      expect(isCurrent?.call(), isTrue);
+
+      switch (action) {
+        case 'cancel':
+          await tester.tap(find.text('取消文字分析'));
+          await tester.pump();
+        case 'turn and return':
+          questionFrame(.85, observedAtMs: captured + 1);
+          await tester.pump();
+          questionFrame(.15, observedAtMs: captured + 2);
+          await tester.pump();
+        case 'expire':
+          await tester.pump(const Duration(seconds: 4));
+      }
+      expect(isCurrent?.call(), isFalse);
+      speechCalls.clear();
+      pending.complete(binInFrame);
+      await tester.pumpAndSettle();
+      expect(find.text('同意傳送問題文字'), findsNothing);
+      final notice = action == 'cancel' ? '已取消分析' : '畫面已改變';
+      expect(find.textContaining(notice), findsOneWidget);
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
+      await close(tester);
+    });
+  }
+
+  testWidgets(
+    'Ask requires fresh evidence and cannot turn an intent into an observed object',
+    (tester) async {
+      var calls = 0;
+      await start(
+        tester,
+        questionInterpreter: (_, _) async {
+          calls++;
+          return personInFrame;
+        },
+      );
+      await enterNaturalQuestion(tester, naturalQuestion);
+      await consentToQuestion(tester);
+      expect(calls, 0);
+      expect(find.textContaining('未有可核對嘅物件'), findsOneWidget);
+
+      questionFrame(.15, observedAtMs: DateTime.now().millisecondsSinceEpoch);
+      await tester.pump();
+      final ask = find.text('查詢');
+      await tester.ensureVisible(ask);
+      await tester.tap(ask);
+      await tester.pumpAndSettle();
+      speechCalls.clear();
+      await consentToQuestion(tester);
+      expect(calls, 1);
+      expect(
+        speechCalls.lastWhere((c) => c.method == 'speak').arguments,
+        '暫未辨識到符合嘅物件，唔代表前面暢通。',
+      );
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'Ask reports a changed view while waiting for native speech to stop',
+    (tester) async {
+      final pending = Completer<Object?>();
+      await start(tester, questionInterpreter: (_, _) => pending.future);
+      final captured = DateTime.now().millisecondsSinceEpoch - 30;
+      questionFrame(.15, observedAtMs: captured);
+      await tester.pump();
+      await enterNaturalQuestion(tester, naturalQuestion);
+      await consentToQuestion(tester);
+      speechCalls.clear();
+      speechStop = Completer<Object?>();
+      pending.complete(binInFrame);
+      await tester.pumpAndSettle();
+      expect(find.text('取消文字分析'), findsNothing);
+      questionFrame(.85, observedAtMs: captured + 1);
+      await tester.pump();
+      final stopped = speechStop!;
+      speechStop = null;
+      stopped.complete(1);
+      await tester.pumpAndSettle();
+      final utterances = speechCalls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments);
+      expect(utterances, contains(contains('畫面已改變')));
+      expect(utterances, isNot(contains('畫面左邊，垃圾桶')));
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'Ask sends the verified AI-assisted answer once through VoiceOver',
+    (tester) async {
+      final messages = <Object?>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockDecodedMessageHandler(SystemChannels.accessibility, (
+        message,
+      ) async {
+        messages.add(message);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockDecodedMessageHandler(
+          SystemChannels.accessibility,
+          null,
+        ),
+      );
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            supportsAnnounce: true,
+          );
+      await start(tester, questionInterpreter: (_, _) async => binInFrame);
+      questionFrame(.15, observedAtMs: DateTime.now().millisecondsSinceEpoch);
+      await tester.pump();
+      await enterNaturalQuestion(tester, naturalQuestion);
+      messages.clear();
+      speechCalls.clear();
+      await consentToQuestion(tester);
+      final reports = messages.whereType<Map>().where(
+        (message) =>
+            message['type'] == 'announce' &&
+            (message['data'] as Map)['message'] == '畫面左邊，垃圾桶',
+      );
+      expect(reports, hasLength(1));
+      expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
       await close(tester);
     },
   );

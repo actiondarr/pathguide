@@ -29,6 +29,7 @@ enum MenuImageSource { camera, library, scanner, guided }
 
 abstract class MenuReader {
   bool get supported;
+  Future<bool> isVoiceOverRunning();
   Future<MenuDocument?> read(
     MenuImageSource source, {
     required void Function() onRecognizing,
@@ -47,6 +48,7 @@ class NativeMenuReader implements MenuReader {
   NativeMenuReader({
     MethodChannel? channel,
     this.includeGeneral = false,
+    this.photoOnly = false,
     this.settings,
   }) : _channel = channel ?? const MethodChannel('hk.pathguide/menu') {
     _channel.setMethodCallHandler((call) async {
@@ -57,7 +59,7 @@ class NativeMenuReader implements MenuReader {
     });
   }
   final MethodChannel _channel;
-  final bool includeGeneral;
+  final bool includeGeneral, photoOnly;
   final AppSettings? settings;
   String _requestId = '';
   static int _sequence = 0;
@@ -73,6 +75,15 @@ class NativeMenuReader implements MenuReader {
       rows.map((row) => MenuLine.fromMap(row as Map)).toList();
   @override
   bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  @override
+  Future<bool> isVoiceOverRunning() async {
+    try {
+      return await _invoke<bool>('isVoiceOverRunning', {}) ?? false;
+    } on MenuFailure {
+      return false;
+    }
+  }
+
   Future<T?> _invoke<T>(String method, Map<String, Object> data) async {
     if (!supported) throw const MenuFailure('菜單閱讀目前先支援 iPhone。');
     try {
@@ -89,6 +100,10 @@ class NativeMenuReader implements MenuReader {
     MenuImageSource source, {
     required void Function() onRecognizing,
   }) async {
+    const menu = bool.fromEnvironment('MENU_AI_ENABLED');
+    final reading =
+        includeGeneral && const bool.fromEnvironment('READING_AI_ENABLED');
+    final prepareOnly = includeGeneral && photoOnly;
     final response = await _invoke<Map>('readMenu', {
       'requestId': _begin('menu', (event, _) {
         if (event == 'recognizing') onRecognizing();
@@ -99,15 +114,40 @@ class NativeMenuReader implements MenuReader {
         'speechRate': (settings?.speechSpeed ?? SpeechSpeed.normal).rate,
       },
       if (includeGeneral) 'includeGeneral': true,
+      if (menu || reading || prepareOnly) 'prepareMenuImage': true,
+      if (prepareOnly) 'photoOnly': true,
+      if (photoAiDetailTrial) 'preferPhotoDetail': true,
     });
     if (response == null) return null;
+    final pages = (response['pages'] as num).toInt();
+    final image = (menu || reading || prepareOnly)
+        ? response['menuImage'] as Uint8List?
+        : null;
+    final readingLines = _lines(response['readingLines'] as List? ?? const []);
+    final readingLimited = response['readingLimited'] == true;
+    final warnings = (response['warnings'] as List? ?? const []).cast<String>();
+    final truncated = response['truncated'] == true;
+    if (prepareOnly) {
+      return MenuDocument(
+        entries: const [],
+        original: '',
+        readingLines: readingLines,
+        readingLimited: readingLimited,
+        warnings: warnings,
+        pages: pages,
+        truncated: truncated,
+        readingPhoto: menuPhotoFromJpeg(image, pages),
+      );
+    }
     return parseMenu(
       _lines(response['lines'] as List),
-      pages: (response['pages'] as num).toInt(),
-      truncated: response['truncated'] == true,
-      warnings: (response['warnings'] as List? ?? const []).cast<String>(),
-      readingLines: _lines(response['readingLines'] as List? ?? const []),
-      readingLimited: response['readingLimited'] == true,
+      menuImage: menu ? image : null,
+      readingImage: reading ? image : null,
+      pages: pages,
+      truncated: truncated,
+      warnings: warnings,
+      readingLines: readingLines,
+      readingLimited: readingLimited,
       menuUnavailable: response['menuUnavailable'] == true,
       engineVersion: response['ocrVersion'] as String? ?? 'unknown',
     );

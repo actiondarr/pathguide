@@ -5,6 +5,9 @@ import 'package:pathguide/tts/announcer.dart';
 class FakeMenuReader implements MenuReader {
   @override
   bool supported = true;
+  bool voiceOver = false;
+  @override
+  Future<bool> isVoiceOverRunning() async => voiceOver;
   int reads = 0, listens = 0, cancels = 0, finishes = 0;
   String? phrase = '我想食牛腩飯';
   MenuDocument? document;

@@ -1,6 +1,7 @@
 import 'screen_reader.dart';
 import 'recognition_question_dialog.dart';
 import '../vision/recognition_question.dart';
+import '../vision/question_intent.dart';
 import '../l10n/app_language.dart';
 
 import 'dart:async';
@@ -70,11 +71,13 @@ class DemoPage extends StatefulWidget {
     this.onBack,
     this.onAccount,
     this.developerControls = false,
+    this.questionInterpreter,
   });
 
   /// Tests and demo tooling can start in mock mode without racing native setup.
   /// The shipped app keeps the camera default.
   final bool developerControls;
+  final QuestionInterpreter? questionInterpreter;
   final SourceMode initialMode;
   final AppSettings settings;
   final VoidCallback? onBack;
@@ -491,6 +494,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   }
 
   void _resetSourceResults() {
+    _questionEvidence = null;
+    _timestampedResult = false;
     _sourceReady = false;
     _detections = const [];
     _lastResultAt = null;
@@ -527,29 +532,72 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   String? _answer;
   Timer? _answerExpiry;
 
+  List<Detection>? _questionEvidence;
+  bool _timestampedResult = false;
+
+  bool Function()? _watchQuestionView() {
+    final received = _lastResultAt;
+    if (!_recognizing ||
+        !_timestampedResult ||
+        received == null ||
+        DateTime.now().difference(received) >= FrameFreshness.lifetime) {
+      return null;
+    }
+    final evidence = recognitionEvidence(
+      _detections,
+      widget.settings.speakThreshold,
+    );
+    if (evidence.isEmpty) return null;
+    _questionEvidence = evidence;
+    final generation = _sourceGeneration;
+    final threshold = widget.settings.speakThreshold;
+    return () {
+      final received = _lastResultAt;
+      return _isCurrent(generation) &&
+          _active &&
+          _sourceReady &&
+          identical(_questionEvidence, evidence) &&
+          threshold == widget.settings.speakThreshold &&
+          received != null &&
+          DateTime.now().difference(received) < FrameFreshness.lifetime;
+    };
+  }
+
   Future<void> _ask() async {
     if (!_canObserve) return;
     setState(() => _controlsOpen = true);
     _stopSpeech();
     final english = widget.settings.language == AppLanguage.english;
-    RecognitionQuestion? question;
+    RecognitionSelection? selection;
     try {
       await _speechStop;
       if (!mounted || !_recognizing) return;
-      question = await showDialog<RecognitionQuestion>(
+      final interpret = _mode == SourceMode.camera
+          ? widget.questionInterpreter ??
+                (questionAiAvailable ? interpretRecognitionQuestion : null)
+          : null;
+      selection = await showDialog<RecognitionSelection>(
         context: context,
-        builder: (_) =>
-            RecognitionQuestionDialog(english: english, voiceAvailable: _isIOS),
+        builder: (_) => RecognitionQuestionDialog(
+          english: english,
+          voiceAvailable: _isIOS,
+          interpret: interpret,
+          beginEvidence: _watchQuestionView,
+        ),
       );
     } finally {
       if (mounted) setState(() => _controlsOpen = false);
     }
-    if (!mounted || !_recognizing) return;
-    if (question == null) {
-      await _announcePendingStatus();
-      return;
+    try {
+      if (!mounted || !_recognizing) return;
+      if (selection == null) {
+        await _announcePendingStatus();
+        return;
+      }
+      await _readCurrentResult(selection.question, selection.evidenceCurrent);
+    } finally {
+      _questionEvidence = null;
     }
-    await _readCurrentResult(question);
   }
 
   String _answerFor(RecognitionQuestion question, List<Detection> detections) {
@@ -573,7 +621,10 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         );
   }
 
-  Future<void> _readCurrentResult([RecognitionQuestion? question]) async {
+  Future<void> _readCurrentResult([
+    RecognitionQuestion? question,
+    bool Function()? evidenceCurrent,
+  ]) async {
     if (!_sourceReady ||
         !_active ||
         _controlsOpen ||
@@ -585,7 +636,23 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     try {
       _stopSpeech();
       await _speechStop;
-      if (!_isCurrent(generation) || _controlsOpen) return;
+      bool stillObserving() =>
+          _isCurrent(generation) && _active && !_controlsOpen;
+      if (!stillObserving()) return;
+      final output = _voice.channel(SpeechChannel.environment);
+      Future<void> explainExpiredView() async {
+        if (!stillObserving()) return;
+        final status = questionViewExpired(
+          widget.settings.language == AppLanguage.english,
+        );
+        _showQuestionAnswer(null, status);
+        await output.trySpeak(status, isCurrent: stillObserving);
+      }
+
+      if (!(evidenceCurrent?.call() ?? true)) {
+        await explainExpiredView();
+        return;
+      }
       final time = _lastResultAt;
       final text =
           time == null ||
@@ -595,15 +662,19 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           ? _summarize(_detections)
           : _answerFor(question, _detections);
       if (question != null) {
-        _answeredQuestion = question;
-        setState(() => _answer = text);
-        _answerExpiry = Timer(FrameFreshness.lifetime, () {
-          if (mounted) setState(_clearAnswer);
-        });
+        _showQuestionAnswer(question, text);
       } else {
         setState(() => _readback = text);
       }
-      await _voice.channel(SpeechChannel.environment).speak(text);
+      if (evidenceCurrent == null) {
+        await output.speak(text);
+      } else {
+        final completed = await output.trySpeak(
+          text,
+          isCurrent: () => stillObserving() && evidenceCurrent(),
+        );
+        if (!completed && !evidenceCurrent()) await explainExpiredView();
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _ttsError = '未能讀出結果，請閱讀下方結果或稍後重試。');
@@ -611,6 +682,15 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     } finally {
       _reading = false;
     }
+  }
+
+  void _showQuestionAnswer(RecognitionQuestion? question, String text) {
+    _answerExpiry?.cancel();
+    _answeredQuestion = question;
+    setState(() => _answer = text);
+    _answerExpiry = Timer(FrameFreshness.lifetime, () {
+      if (mounted) setState(_clearAnswer);
+    });
   }
 
   Future<void> _initSpeaker() async {
@@ -939,10 +1019,24 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     // **不再按阈值过滤**：阈值已在来源内部生效（原生侧丢弃低分框，
     // 假源同样按 threshold 过滤）。两处各过滤一次时，不一致的表现是
     // 「滑动条不生效」或「框数对不上」，且不报错。
+    final evidence = _questionEvidence;
+    final viewChanged =
+        evidence != null &&
+        (frame.observedAtMs == null ||
+            !sameRecognitionView(
+              evidence,
+              recognitionEvidence(
+                frame.detections,
+                widget.settings.speakThreshold,
+              ),
+            ));
+    if (viewChanged) _questionEvidence = null;
+    _timestampedResult = frame.observedAtMs != null;
     _lastResultAt = now.subtract(FrameFreshness.lifetime - remaining);
     _armResultExpiry(remaining);
     final question = _answeredQuestion;
-    if (question != null && _answerFor(question, frame.detections) != _answer) {
+    if (question != null &&
+        (viewChanged || _answerFor(question, frame.detections) != _answer)) {
       _clearAnswer();
       unawaited(_voice.stopOwned(SpeechChannel.environment));
     }
@@ -995,6 +1089,8 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     _resultExpiry = Timer(remaining, () {
       if (!_isCurrent(generation)) return;
       _clearAnswer();
+      _questionEvidence = null;
+      _timestampedResult = false;
       _announcer.enabled = false;
       unawaited(_voice.stopOwned(SpeechChannel.environment));
       setState(() {

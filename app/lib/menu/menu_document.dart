@@ -1,4 +1,21 @@
-const menuParserVersion = '2026-12-13.phone-pairing.2';
+import 'dart:typed_data';
+
+const photoAiDetailTrial = bool.fromEnvironment('PHOTO_AI_DETAIL_TRIAL');
+const photoAiMaxJpegBytes = photoAiDetailTrial ? 768 * 1024 : 512 * 1024;
+
+MenuPhoto? menuPhotoFromJpeg(
+  Uint8List? jpeg,
+  int pages, {
+  List<MenuLine> lines = const [],
+}) =>
+    pages == 1 &&
+        jpeg != null &&
+        jpeg.isNotEmpty &&
+        jpeg.length <= photoAiMaxJpegBytes
+    ? (jpeg: jpeg, lines: List.unmodifiable(lines))
+    : null;
+
+const menuParserVersion = '2026-12-14.layout-pairing.1';
 
 class MenuLine {
   const MenuLine({
@@ -31,10 +48,12 @@ class MenuEntry {
     required this.page,
     required this.uncertain,
     this.unpairedPrices = const [],
+    this.aiSuggested = false,
   });
   final String text, section;
   final int page;
   final bool uncertain;
+  final bool aiSuggested;
   // Available for manual review only. Never put these in searchable dish text
   // or auto-read them as a price for this dish.
   final List<String> unpairedPrices;
@@ -47,7 +66,9 @@ class MenuEntry {
         : text;
   }
 
-  String get spoken => prices.isEmpty
+  String get spoken => aiSuggested
+      ? 'AI 配對待核對。$text。'
+      : prices.isEmpty
       ? '$text。未能確認價錢。'
       : '標示內容：$text。${prices.length > 1 ? "包含多個價格，請核對相應選項。" : ""}${uncertain ? "文字可能有誤，請核對原文或重拍。" : ""}';
 }
@@ -61,6 +82,8 @@ bool _priceOnly(String s) =>
     pricePattern.hasMatch(s) &&
     s.replaceAll(pricePattern, '').replaceAll(_priceSpacing, '').isEmpty;
 
+typedef MenuPhoto = ({Uint8List jpeg, List<MenuLine> lines});
+
 class MenuDocument {
   const MenuDocument({
     required this.entries,
@@ -72,7 +95,10 @@ class MenuDocument {
     this.readingLines = const [],
     this.readingLimited = false,
     this.menuUnavailable = false,
+    this.photo,
+    this.readingPhoto,
   });
+  final MenuPhoto? photo, readingPhoto;
   final List<String> warnings;
   final List<MenuLine> readingLines;
   final bool readingLimited, menuUnavailable;
@@ -141,6 +167,8 @@ MenuDocument parseMenu(
   List<MenuLine> readingLines = const [],
   bool readingLimited = false,
   bool menuUnavailable = false,
+  Uint8List? menuImage,
+  Uint8List? readingImage,
 }) {
   final valid = source
       .where(
@@ -172,13 +200,19 @@ MenuDocument parseMenu(
   final lines = _joinMenuFragments(_joinPriceFragments(cleaned));
   final pricesOnly = lines.where((line) => _priceOnly(line.text)).toSet();
   final priceColumns = _menuPriceColumns(pricesOnly);
+  final groups = _menuOptionGroups(lines, pricesOnly, priceColumns);
+  final groupsByOption = {
+    for (final group in groups)
+      for (final option in group.options) option: group,
+  };
   final priceCandidates = <MenuLine, List<MenuLine>>{};
   // Pair only a price to its single unambiguous neighbouring text on the left.
   for (final price in pricesOnly) {
-    bool sameRow(MenuLine l) =>
-        (price.top + price.height / 2 - l.top - l.height / 2).abs() <=
-        (price.height > l.height ? price.height : l.height) * 0.6;
-    var candidates = lines
+    final nearbyGroups = groupsByOption.entries
+        .where((entry) => _nearOptionPrice(entry.key, price, priceColumns))
+        .map((entry) => entry.value)
+        .toSet();
+    final candidates = lines
         .where(
           (l) =>
               l.page == price.page &&
@@ -190,22 +224,23 @@ MenuDocument parseMenu(
                 price,
                 priceColumns[price.page] ?? const [],
               ) &&
+              !nearbyGroups.any(
+                (group) => group.title == l || group.details.contains(l),
+              ) &&
               !pricePattern.hasMatch(l.text) &&
-              !RegExp(r'^(?:[A-Z]|價錢辨識有分歧.*)$').hasMatch(l.text.trim()) &&
+              !_menuConflict.hasMatch(l.text.trim()) &&
+              !_menuHeadings.contains(_menuHeading(l.text)) &&
+              (!_menuCode.hasMatch(l.text.trim()) ||
+                  groupsByOption.containsKey(l)) &&
               (price.left - l.left - l.width) >= -0.01 &&
               (price.left - l.left - l.width) <=
                   (l.height >= .025 ? .60 : .20) &&
-              sameRow(l),
+              _sameMenuRow(l, price),
         )
         .toList();
-    // Explicit option labels take priority over neighbouring ingredient prose.
-    final optionLabels = candidates
-        .where((l) => _optionName(l.text) != null)
-        .toList();
-    if (optionLabels.isNotEmpty) candidates = optionLabels;
     // A price printed midway beside a numbered list may apply to the whole
     // bracketed set. Never attach it only to the middle dish.
-    candidates = candidates
+    final eligible = candidates
         .where(
           (l) =>
               !_numbered(l.text) ||
@@ -226,8 +261,10 @@ MenuDocument parseMenu(
               ),
         )
         .toList();
-    if (candidates.length == 1) {
-      (priceCandidates[candidates.single] ??= []).add(price);
+    if (eligible.length == 1 &&
+        (!groupsByOption.containsKey(eligible.single) ||
+            _nearOptionPrice(eligible.single, price, priceColumns))) {
+      (priceCandidates[eligible.single] ??= []).add(price);
     }
   }
   // Check the reverse association before consuming anything. Separate amounts
@@ -252,95 +289,56 @@ MenuDocument parseMenu(
       (priceCandidates[line]?.any((price) => price.confidence < .5) ?? false);
 
   final grouped = <MenuLine, MenuEntry>{};
-  for (final title in lines) {
-    final groupName = _groupName(title.text);
-    if (groupName == null) continue;
-    var bottom = (title.top + .23).clamp(0.0, 1.0);
-    for (final next in lines) {
-      if (next.page == title.page &&
-          next.top > title.top + title.height &&
-          next.left < .65 &&
-          (_groupName(next.text) != null || _numbered(next.text))) {
-        if (next.top < bottom) bottom = next.top;
-      }
-    }
-    final options =
-        lines
-            .where(
-              (l) =>
-                  l.page == title.page &&
-                  l.top >= title.top - title.height / 2 &&
-                  l.top < bottom &&
-                  l.left > title.left + title.width + .10 &&
-                  _optionName(l.text) != null,
-            )
-            .toList()
-          ..sort((a, b) => a.top.compareTo(b.top));
-    if (options.isEmpty) continue;
-    final details =
-        lines
-            .where(
-              (l) =>
-                  l != title &&
-                  l.page == title.page &&
-                  l.top > title.top + title.height &&
-                  l.top < bottom &&
-                  l.left < .68 &&
-                  !pricesOnly.contains(l) &&
-                  !RegExp(r'^[A-Z]$').hasMatch(l.text),
-            )
-            .toList()
-          ..sort((a, b) => a.top.compareTo(b.top));
+  for (final group in groups) {
     final variantPrices = <String, Set<String>>{};
-    for (final option in options) {
-      final name = _optionName(option.text)!;
-      final prices = variantPrices.putIfAbsent(name, () => <String>{});
+    for (final option in group.options) {
+      final label = _optionLabel(option.text);
+      final amounts = variantPrices.putIfAbsent(label, () => <String>{});
       for (final match in pricePattern.allMatches(
         paired[option] ?? option.text,
       )) {
-        prices.add(
+        amounts.add(
           match
               .group(0)!
-              .replaceAll('＄', '\$')
-              .replaceAll('﹩', '\$')
+              .replaceAll(RegExp(r'[＄﹩]'), r'$')
               .replaceAll(RegExp(r'\s'), ''),
         );
       }
+      amounts.addAll(unpaired[option] ?? const []);
     }
     final description = variantPrices.entries
-        .map(
-          (e) => e.value.length == 1
-              ? '${e.key} ${e.value.single}'
-              : '${e.key}價錢未能確認${e.value.length > 1 ? '，辨識有分歧，請重拍' : ''}',
-        )
+        .map((entry) {
+          final name = entry.key;
+          if (entry.value.length == 1 &&
+              !group.options.any(
+                (option) =>
+                    _optionLabel(option.text) == name &&
+                    unpaired.containsKey(option),
+              )) {
+            return '$name ${entry.value.single}';
+          }
+          final conflict = entry.value.length > 1 ? '，辨識有分歧，請重拍' : '';
+          return '$name價錢未能確認$conflict';
+        })
         .join('；');
+    final title = group.title;
     grouped[title] = MenuEntry(
-      text: '$groupName。$description。${details.map((l) => l.text).join('。')}',
-      section: groupName,
+      text: [
+        title.text,
+        description,
+        ...group.details.map((line) => line.text),
+      ].join('。'),
+      section: title.text,
       page: title.page,
-      uncertain: [title, ...options, ...details].any(uncertain),
+      unpairedPrices: List.unmodifiable({
+        for (final option in group.options)
+          ...(unpaired[option] ?? const <String>[]),
+      }),
+      uncertain: [title, ...group.options, ...group.details].any(uncertain),
     );
-    consumed.addAll([...options, ...details]);
+    consumed.addAll([...group.options, ...group.details]);
   }
   final result = <MenuEntry>[];
-  const known = {
-    '早餐',
-    '午餐',
-    '下午茶',
-    '晚餐',
-    '飲品',
-    '飲料',
-    '小食',
-    '套餐',
-    '飯類',
-    '麵類',
-    '甜品',
-    '主食',
-    '飯餐',
-    '粉麵',
-    '熱飲',
-    '凍飲',
-  };
   final sections = <String, String>{};
   final multiColumn =
       lines.any((l) => l.left >= 0.5) &&
@@ -362,8 +360,8 @@ MenuDocument parseMenu(
       continue;
     }
     final key = '${line.page}:${multiColumn && line.left >= 0.5 ? 1 : 0}';
-    final clean = line.text.replaceAll(RegExp(r'[\s：:]'), '');
-    if (known.contains(clean)) {
+    final clean = _menuHeading(line.text);
+    if (_menuHeadings.contains(clean)) {
       sections[key] = clean;
       continue;
     }
@@ -378,6 +376,10 @@ MenuDocument parseMenu(
     );
   }
   return MenuDocument(
+    readingPhoto: menuPhotoFromJpeg(readingImage, pages, lines: readingLines),
+    photo: !truncated && !menuUnavailable && valid.isNotEmpty
+        ? menuPhotoFromJpeg(menuImage, pages, lines: valid)
+        : null,
     entries: result,
     original: valid.map((l) => '第 ${l.page} 頁：${l.text}').join('\n'),
     diagnostics:
@@ -392,20 +394,202 @@ MenuDocument parseMenu(
   );
 }
 
-String? _optionName(String text) {
-  final clean = normalizeMenuText(text);
-  final match = RegExp(r'^(單拼|雙拼|三拼)').firstMatch(clean);
-  return match?.group(1);
-}
+const _menuHeadings = {
+  '早餐',
+  '午餐',
+  '下午茶',
+  '晚餐',
+  '飲品',
+  '飲料',
+  '小食',
+  '套餐',
+  '飯類',
+  '麵類',
+  '甜品',
+  '主食',
+  '飯餐',
+  '粉麵',
+  '熱飲',
+  '凍飲',
+};
+
+String _menuHeading(String text) => text.replaceAll(RegExp(r'[\s：:]'), '');
+
+String _optionLabel(String text) => text
+    .replaceAll(pricePattern, '')
+    .replaceFirst(RegExp(r'[\s.．…:：]+$'), '')
+    .trim();
 
 bool _numbered(String text) => RegExp(r'^\s*\d+[.．、，,]').hasMatch(text);
-String? _groupName(String text) {
-  final clean = normalizeMenuText(text).replaceFirst(RegExp(r'^[a-z]'), '');
-  return switch (clean) {
-    '三文治' => '三文治',
-    '多士餐方包' => '多士餐／方包',
-    _ => null,
-  };
+final _menuCode = RegExp(r'^[A-Z]$');
+final _menuConflict = RegExp(r'^價錢辨識有分歧');
+final _menuCurrency = RegExp(r'^(?:HK\s*)?[$＄﹩]$', caseSensitive: false);
+final _menuLetters = RegExp(r'\p{L}', unicode: true);
+final _menuNumber = RegExp(r'^\d+(?:[.,]\d{1,2})?$');
+
+bool _menuDetail(MenuLine line, MenuLine title) {
+  if (line.height > title.height * .92) return false;
+  final text = line.text;
+  if (!pricePattern.hasMatch(text)) {
+    return RegExp(r'^[（(].+[）)]$|[/／].*[/／]').hasMatch(text);
+  }
+  return RegExp(
+    r'^[（(].*(?:加\s*[$＄﹩]|extra\s*[$＄﹩]|\+\s*[$＄﹩]).*[）)]$',
+    caseSensitive: false,
+  ).hasMatch(text);
+}
+
+double _menuMidY(MenuLine line) => line.top + line.height / 2;
+
+bool _sameMenuRow(MenuLine a, MenuLine b) =>
+    (_menuMidY(a) - _menuMidY(b)).abs() <=
+    (a.height > b.height ? a.height : b.height) * .6;
+
+bool _nearOptionPrice(
+  MenuLine option,
+  MenuLine price,
+  Map<int, List<List<MenuLine>>> columns,
+) {
+  final gap = price.left - option.left - option.width;
+  return option.page == price.page &&
+      option.height <= price.height * 3 &&
+      price.height <= option.height * 3 &&
+      gap >= -.01 &&
+      gap <= option.height * 2.6 &&
+      _sameMenuRow(option, price) &&
+      _samePriceColumn(option, price, columns[option.page] ?? const []);
+}
+
+List<({MenuLine title, List<MenuLine> options, List<MenuLine> details})>
+_menuOptionGroups(
+  List<MenuLine> lines,
+  Set<MenuLine> pricesOnly,
+  Map<int, List<List<MenuLine>>> priceColumns,
+) {
+  final textLines =
+      lines
+          .where(
+            (line) =>
+                !pricesOnly.contains(line) &&
+                !_menuConflict.hasMatch(line.text.trim()) &&
+                !_menuNumber.hasMatch(line.text.trim()) &&
+                !_menuCurrency.hasMatch(line.text.trim()),
+          )
+          .toList()
+        ..sort((a, b) => a.top.compareTo(b.top));
+  final groups =
+      <({MenuLine title, List<MenuLine> options, List<MenuLine> details})>[];
+  final used = <MenuLine>{};
+  for (final title in textLines) {
+    if (used.contains(title) ||
+        pricePattern.hasMatch(title.text) ||
+        _numbered(title.text) ||
+        _menuCode.hasMatch(title.text.trim()) ||
+        !_menuLetters.hasMatch(title.text) ||
+        _menuHeadings.contains(_menuHeading(title.text))) {
+      continue;
+    }
+    final pageLines = textLines.where((line) => line.page == title.page);
+    final right = title.left + title.width;
+    // A new text row on the left ends the block. Only explicit continuations
+    // (lists and parenthesized notes) may sit inside the block.
+    final next = pageLines
+        .where(
+          (line) =>
+              line.top >= title.top + title.height * .65 &&
+              line.left < right + .09 &&
+              !_menuCode.hasMatch(line.text.trim()) &&
+              !_menuDetail(line, title),
+        )
+        .firstOrNull;
+    final bottom = next?.top ?? 1.0;
+    final limit = title.top + title.height * 6;
+    final options = pageLines.where((line) {
+      final label = _optionLabel(line.text);
+      return !used.contains(line) &&
+          line.left >= right + .09 &&
+          (next == null ||
+              _menuMidY(line) < _menuMidY(next) - next.height * .5) &&
+          line.top <= limit &&
+          line.top >= title.top - title.height * .5 &&
+          line.height <= title.height * 1.2 &&
+          !_menuDetail(line, title) &&
+          !_menuHeadings.contains(_menuHeading(line.text)) &&
+          !_numbered(line.text) &&
+          _menuLetters.hasMatch(label) &&
+          label.length <= 16;
+    }).toList();
+    if (options.isEmpty ||
+        options.any((line) => (line.left - options.first.left).abs() > .035)) {
+      continue;
+    }
+    final first = options.first;
+    if ((_menuMidY(first) - _menuMidY(title)).abs() > title.height * 1.5 ||
+        pricesOnly.any(
+          (price) =>
+              price.page == title.page &&
+              price.left >= right - .01 &&
+              price.left + price.width <= first.left + .01 &&
+              (_menuMidY(price) - _menuMidY(title)).abs() <= title.height * .6,
+        )) {
+      continue;
+    }
+    final nearbyReadings = options.every((line) => _sameMenuRow(line, first));
+    final overlappingReadings =
+        nearbyReadings &&
+        options.every(
+          (line) => _optionLabel(line.text) == _optionLabel(first.text),
+        ) &&
+        options
+                .expand((line) => pricePattern.allMatches(line.text))
+                .map((match) => match.group(0))
+                .toSet()
+                .length >
+            1;
+    // A column of full-size dishes can share the same alignment. Require
+    // subordinate type for price attribution, except to surface OCR conflicts.
+    final smaller = options.every((line) => line.height <= title.height * .88);
+    if (!overlappingReadings && (!smaller || !_sameMenuRow(title, first))) {
+      continue;
+    }
+    if (pageLines.any(
+      (line) =>
+          line != title &&
+          line.left < first.left &&
+          line.left + line.width <= first.left &&
+          !_menuCode.hasMatch(line.text.trim()) &&
+          !_menuDetail(line, title) &&
+          (_menuMidY(line) - _menuMidY(title)).abs() < title.height * .6,
+    )) {
+      continue;
+    }
+    if (!options.any(
+      (line) =>
+          pricePattern.hasMatch(line.text) ||
+          pricesOnly.any(
+            (price) => _nearOptionPrice(line, price, priceColumns),
+          ),
+    )) {
+      continue;
+    }
+    final details = pageLines
+        .where(
+          (line) =>
+              line.top > title.top + title.height * .65 &&
+              line.top < bottom &&
+              _menuMidY(line) <= _menuMidY(options.last) + title.height &&
+              (line.left - title.left).abs() <= .08 &&
+              line.left + line.width < first.left &&
+              _menuDetail(line, title),
+        )
+        .toList();
+    // A wide gutter can separate two independent columns. Require a
+    // continuation on the title's side before grouping across that gutter.
+    if (details.isEmpty && first.left - right > title.height * 4) continue;
+    groups.add((title: title, options: options, details: details));
+    used.addAll([...options, ...details]);
+  }
+  return groups;
 }
 
 // Some spaced Chinese rows arrive as individual glyphs. Only join short glyph
@@ -471,7 +655,6 @@ String _priceCharacters(String text) => String.fromCharCodes(
 List<MenuLine> _joinPriceFragments(List<MenuLine> lines) {
   final consumed = <MenuLine>{};
   final joined = <MenuLine>[];
-  final currency = RegExp(r'^(?:HK\s*)?[\$＄﹩]$', caseSensitive: false);
   final number = RegExp(r'^\d{1,4}(?:[.,]\d{1,2})?$');
   bool adjacent(MenuLine symbol, MenuLine value) =>
       symbol.page == value.page &&
@@ -479,7 +662,9 @@ List<MenuLine> _joinPriceFragments(List<MenuLine> lines) {
       value.left - symbol.left - symbol.width <= .035 &&
       (value.top + value.height / 2 - symbol.top - symbol.height / 2).abs() <=
           (value.height > symbol.height ? value.height : symbol.height) * .6;
-  for (final symbol in lines.where((l) => currency.hasMatch(l.text.trim()))) {
+  for (final symbol in lines.where(
+    (l) => _menuCurrency.hasMatch(l.text.trim()),
+  )) {
     final candidates = lines
         .where(
           (l) =>
@@ -493,7 +678,8 @@ List<MenuLine> _joinPriceFragments(List<MenuLine> lines) {
     // Two possible symbols for one amount are also ambiguous.
     if (lines
             .where(
-              (s) => currency.hasMatch(s.text.trim()) && adjacent(s, value),
+              (s) =>
+                  _menuCurrency.hasMatch(s.text.trim()) && adjacent(s, value),
             )
             .length !=
         1) {

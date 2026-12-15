@@ -54,8 +54,8 @@ class TaskHomePage extends StatelessWidget {
           onNavigation,
         ),
         _task(
-          '閱讀文字',
-          '拍攝或選圖，閱讀文字或查詢菜單價錢。',
+          'AI 智能閱讀',
+          '開啟相機讀文字或問問題，亦可取消後選相。',
           Icons.text_snippet_outlined,
           onMenu,
         ),

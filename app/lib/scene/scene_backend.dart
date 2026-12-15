@@ -6,7 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../secure_id.dart';
-import '../platform/app_attestation.dart';
+import '../platform/ai_callable.dart';
 
 class SceneFailure implements Exception {
   const SceneFailure(
@@ -369,21 +369,6 @@ class SceneMetrics {
   double? estimatedUsd;
 }
 
-/// Device verification can be slow; cancellation before it finishes must not
-/// start a new paid upload afterward.
-Future<void> awaitSceneAttestation(
-  Future<bool> activation,
-  bool Function()? isCurrent,
-) async {
-  final ready = await activation;
-  if (!(isCurrent?.call() ?? true)) {
-    throw const SceneFailure('cancelled', beforeProvider: true);
-  }
-  if (!ready) {
-    throw const SceneFailure('app-check-unavailable', beforeProvider: true);
-  }
-}
-
 abstract interface class SceneBackend {
   Future<SceneReply> describe(
     Uint8List jpeg,
@@ -401,24 +386,17 @@ class FirebaseSceneBackend implements SceneModeBackend, SceneStatusBackend {
   static bool _inFlight = false;
   @override
   Future<SceneAccountStatus> readStatus() async {
-    if (!const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED') ||
-        Firebase.apps.isEmpty ||
-        FirebaseAuth.instance.currentUser == null) {
-      throw const SceneFailure('not-configured', beforeProvider: true);
+    try {
+      final data = await callFirebaseAi(
+        enabled: const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED'),
+        name: 'describeScene',
+        timeout: const Duration(seconds: 12),
+        payload: () => {'operation': 'status'},
+      );
+      return SceneAccountStatus.fromMap(data);
+    } on AiCallableFailure catch (error) {
+      throw SceneFailure(error.code, beforeProvider: error.beforeProvider);
     }
-    await awaitSceneAttestation(activateAppAttestation(), null);
-    final uid = FirebaseAuth.instance.currentUser!.uid;
-    final response = await FirebaseFunctions.instanceFor(region: 'asia-east2')
-        .httpsCallable(
-          'describeScene',
-          options: HttpsCallableOptions(timeout: const Duration(seconds: 12)),
-        )
-        .call<dynamic>({'operation': 'status', 'expectedUid': uid});
-    if (FirebaseAuth.instance.currentUser?.uid != uid) {
-      throw const SceneFailure('stale-account');
-    }
-    if (response.data is! Map) throw const SceneFailure('invalid-answer');
-    return SceneAccountStatus.fromMap(response.data as Map);
   }
 
   @override
@@ -443,35 +421,27 @@ class FirebaseSceneBackend implements SceneModeBackend, SceneStatusBackend {
     if (_inFlight) throw const SceneFailure('busy', beforeProvider: true);
     _inFlight = true;
     try {
-      if (!const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED') ||
-          Firebase.apps.isEmpty ||
-          FirebaseAuth.instance.currentUser == null) {
-        throw const SceneFailure('not-configured', beforeProvider: true);
-      }
-      await awaitSceneAttestation(activateAppAttestation(), isCurrent);
-      final uid = FirebaseAuth.instance.currentUser!.uid;
-      final response = await FirebaseFunctions.instanceFor(region: 'asia-east2')
-          .httpsCallable(
-            'describeScene',
-            options: HttpsCallableOptions(timeout: const Duration(seconds: 40)),
-          )
-          .call<dynamic>({
-            'schemaVersion': mode == null ? 1 : 2,
-            'mode': ?mode,
-            'expectedUid': uid,
-            'requestId': requestId,
-            'mimeType': 'image/jpeg',
-            'jpegBase64': base64Encode(jpeg),
-          });
-      if (FirebaseAuth.instance.currentUser?.uid != uid) {
-        throw const SceneFailure('stale-account');
-      }
-      if (response.data is! Map) throw const SceneFailure('invalid-answer');
-      final reply = SceneReply.fromMap(response.data as Map, requestId);
+      final data = await callFirebaseAi(
+        enabled: const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED'),
+        name: 'describeScene',
+        timeout: const Duration(seconds: 40),
+        isCurrent: isCurrent,
+        retainSettledReply: true,
+        requestId: requestId,
+        payload: () => {
+          'schemaVersion': mode == null ? 1 : 2,
+          'mode': ?mode,
+          'mimeType': 'image/jpeg',
+          'jpegBase64': base64Encode(jpeg),
+        },
+      );
+      final reply = SceneReply.fromMap(data, requestId);
       if (mode != null && reply.text != null && reply.mode != mode) {
         throw const SceneFailure('invalid-answer');
       }
       return reply;
+    } on AiCallableFailure catch (error) {
+      throw SceneFailure(error.code, beforeProvider: error.beforeProvider);
     } on FirebaseFunctionsException catch (error) {
       throw SceneFailure.fromBackend(error.code, error.details);
     } finally {

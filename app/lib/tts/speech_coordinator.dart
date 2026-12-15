@@ -95,7 +95,8 @@ class SpeechCoordinator {
     onSceneEvent: onEvent,
   );
 
-  Speaker channel(SpeechChannel channel) => _ChannelSpeaker(this, channel);
+  CoordinatedSpeaker channel(SpeechChannel channel) =>
+      _ChannelSpeaker(this, channel);
 
   Future<void> suspend(bool value) async {
     _suspended = value;

@@ -148,8 +148,28 @@ void main() {
     replay.see(fork.glasses.endViewId, 11);
     expect(replay.navigation.cue.kind, MallCueKind.unmapped);
     expect(replay.navigation.cue.landmark, '眼鏡舖走廊');
+    replay.now += const Duration(seconds: 6);
+    replay.navigation.tick(replay.now);
+    expect(replay.navigation.cue.kind, MallCueKind.unmapped);
     expect(replay.navigation.cue.direction, isNull);
     expect(replay.navigation.plan, isNull);
+  });
+
+  test('ambiguous start keeps checking and requires two fresh matches', () {
+    final fork = MallFork();
+    final replay = Replay(fork);
+    replay.see(fork.start.viewId, 0);
+    replay.see(
+      fork.start.viewId,
+      0,
+      competesWith: fork.corridor.approachViewId,
+    );
+    expect(replay.navigation.cue.kind, MallCueKind.seeking);
+    expect(replay.navigation.cue.direction, isNull);
+    replay.see(fork.start.viewId, 0);
+    expect(replay.navigation.cue.kind, MallCueKind.seeking);
+    replay.see(fork.start.viewId, 0);
+    expect(replay.navigation.cue.kind, MallCueKind.located);
   });
 
   test('step counts and ambiguous competing corridors cannot advance', () {
@@ -190,6 +210,42 @@ void main() {
       expect(nav.cue.direction, MallDirection.left);
     },
   );
+
+  test('a verified return to the anchor cancels the old turn preview', () {
+    final fork = MallFork();
+    final r = Replay(fork);
+    r.see(fork.start.viewId, 0);
+    r.see(fork.start.viewId, 0);
+    r.see(fork.corridor.approachViewId, 3);
+    expect(r.navigation.cue.kind, MallCueKind.prepareTurn);
+
+    r.see(fork.start.viewId, 6);
+
+    expect(r.navigation.lastConfirmed?.name, '萬寧');
+    expect(r.navigation.cue.kind, MallCueKind.checking);
+    expect(r.navigation.cue.direction, isNull);
+    r.see(fork.corridor.approachViewId, 9);
+    expect(r.navigation.cue.kind, MallCueKind.prepareTurn);
+    r.see(fork.corridor.endViewId, 12);
+    expect(r.navigation.cue.kind, MallCueKind.turn);
+  });
+
+  test('walking without a matching view withdraws the earlier direction', () {
+    final fork = MallFork();
+    final r = Replay(fork)..toFork();
+    r.see(null, 7);
+    expect(r.navigation.cue.kind, MallCueKind.turn);
+
+    r.see(null, 9);
+
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    expect(r.navigation.cue.direction, isNull);
+    expect(r.navigation.lastConfirmed?.name, 'KFC 分叉');
+    r.see(fork.corridor.endViewId, 9);
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    r.see(fork.corridor.endViewId, 9);
+    expect(r.navigation.cue.kind, MallCueKind.turn);
+  });
 
   test('a turn expires even while no camera observations arrive', () {
     final fork = MallFork();

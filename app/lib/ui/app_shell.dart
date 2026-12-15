@@ -195,8 +195,7 @@ class _AppShellState extends State<AppShell> {
       onNavigation: () =>
           _openTask(AppTask.navigation, () => _select(AppSection.navigation)),
       onSettings: () => _select(AppSection.settings),
-      onMenu: () =>
-          _openTask(AppTask.menu, () => setState(() => _menuVisible = true)),
+      onMenu: () => setState(() => _menuVisible = true),
     ),
     AppSection.explore => DemoPage(
       initialMode: widget.initialVisionMode,
@@ -304,6 +303,7 @@ class _AppShellState extends State<AppShell> {
             : _menuVisible
             ? MenuPage(
                 generalReading: true,
+                openCameraOnEntry: true,
                 settings: widget.settings,
                 onBack: () => setState(() => _menuVisible = false),
               )

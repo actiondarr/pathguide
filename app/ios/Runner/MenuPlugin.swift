@@ -77,10 +77,14 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
     registrar.addMethodCallDelegate(plugin, channel: plugin.channel)
   }
   private var guided = false
+  private var prepareMenuImage = false
+  private var photoOnly = false
+  private var preferPhotoDetail = false
   private var guideEnglish = false
   private var guideRate: Float = 0.45
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "isVoiceOverRunning" { result(UIAccessibility.isVoiceOverRunning); return }
     if call.method == "cancelMenu" { releaseCamera { result(nil) }; return }
     if call.method == "finishMenuSpeech" { finishSpeech(); result(nil); return }
     guard ["readMenu", "listenMenuQuery", "pickFeedbackPhoto"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
@@ -95,12 +99,15 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
     isSpeechRequest = call.method == "listenMenuQuery"
     pickingFeedbackPhoto = call.method == "pickFeedbackPhoto"
     guided = args["source"] as? String == "guided"
+    prepareMenuImage = args["prepareMenuImage"] as? Bool == true
+    photoOnly = prepareMenuImage && args["photoOnly"] as? Bool == true
+    preferPhotoDetail = args["preferPhotoDetail"] as? Bool == true
     guideEnglish = args["english"] as? Bool == true
     guideRate = (args["speechRate"] as? NSNumber)?.floatValue ?? 0.45
     includeGeneral = args["includeGeneral"] as? Bool == true
     if pickingFeedbackPhoto { openLibrary(); return }
     if isSpeechRequest { authorizeSpeech(id: id, allowNetwork: args["allowNetwork"] as? Bool == true); return }
-    guard #available(iOS 16.0, *) else { fail("unsupported", "繁體中文菜單辨識需要 iOS 16 或以上。"); return }
+    guard #available(iOS 16.0, *) else { fail("unsupported", "AI 智能閱讀支援 iOS 16 或以上的 iPhone。"); return }
     if args["source"] as? String == "library" { openLibrary() }
     else { openCamera(id: id, scanner: args["source"] as? String == "scanner") }
   }
@@ -208,7 +215,7 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
           guard access.isCurrent else { return }
           self?.presentCamera(id: id, scanner: scanner, attempt: attempt + 1)
         }
-      } else { fail("no_presenter", "相機未能開啟，請再試或選取菜單照片。"); access.cancel() }
+      } else { fail("no_presenter", "相機未能開啟，請再試或選取照片。"); access.cancel() }
       return
     }
     if guided {
@@ -234,7 +241,7 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
       host.present(vc, animated: true)
     } else {
       guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        fail("camera_unavailable", "此裝置無可用相機，可選取菜單照片。"); access.cancel(); return
+        fail("camera_unavailable", "此裝置無可用相機，可選取照片。"); access.cancel(); return
       }
       let vc = UIImagePickerController()
       vc.sourceType = .camera; vc.cameraDevice = .rear
@@ -328,10 +335,13 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
   }
   private func recognize(_ images: [UIImage], truncated: Bool) {
     let id = requestId, general = includeGeneral
+    let prepare = prepareMenuImage && images.count == 1 && !truncated
+    let detail = preferPhotoDetail, prepareOnly = photoOnly
     channel.invokeMethod("recognizing", arguments: ["requestId": id])
     work.async { [weak self] in
       guard let self else { return }
       do {
+        var menuImage: Data?
         var all: [[String: Any]] = [], original: [[String: Any]] = []
         var limited = truncated, readingLimited = truncated, menuUnavailable = false
         for (index, image) in images.enumerated() {
@@ -342,6 +352,22 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
           let size = CGSize(width: max(1, pixelWidth * factor), height: max(1, pixelHeight * factor))
           let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
           let upright = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+          // Only prepare an in-memory copy. No metadata or photo library reference.
+          if prepare {
+            let ratio = min(1, (detail ? 1600 : 1280) / max(size.width, size.height))
+            let bounds = CGSize(width: max(1, floor(size.width * ratio)), height: max(1, floor(size.height * ratio)))
+            let preview = UIGraphicsImageRenderer(size: bounds, format: format).image { _ in
+              upright.draw(in: CGRect(origin: .zero, size: bounds))
+            }
+            let qualities: [CGFloat] = detail ? [0.92, 0.84, 0.75, 0.65] : [0.85, 0.7, 0.55]
+            let byteLimit = (detail ? 768 : 512) * 1024
+            for quality in qualities {
+              if let jpeg = preview.jpegData(compressionQuality: quality), jpeg.count <= byteLimit {
+                menuImage = jpeg
+                break
+              }
+            }
+          }
           guard let cg = upright.cgImage else { throw NSError(domain: "MenuOCR", code: 1) }
           func read(general: Bool) throws -> [MenuOCRLine] {
             try MenuOCR.recognize(cg, cancelled: {
@@ -356,12 +382,19 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
             }, general: general)
           }
           if general {
-            let lines = try read(general: true)
-            readingLimited = readingLimited || lines.count > 300
-            for line in lines.prefix(300) {
-              var value = line.map; value["page"] = index + 1; original.append(value)
+            do {
+              let lines = try read(general: true)
+              readingLimited = readingLimited || lines.count > 300
+              for line in lines.prefix(300) {
+                var value = line.map; value["page"] = index + 1; original.append(value)
+              }
+            } catch {
+              guard prepare, menuImage != nil, !(error is CancellationError) else { throw error }
+              readingLimited = true
             }
           }
+          // Photo AI uses only the JPEG. Keep general text locally for offline reading.
+          if prepareOnly { continue }
           let results: [MenuOCRLine]
           do { results = try read(general: false) }
           catch {
@@ -382,6 +415,7 @@ final class MenuPlugin: NSObject, FlutterPlugin, VNDocumentCameraViewControllerD
           output["readingLimited"] = readingLimited
           output["menuUnavailable"] = menuUnavailable
         }
+        if let jpeg = menuImage { output["menuImage"] = FlutterStandardTypedData(bytes: jpeg) }
         let reply = output
         DispatchQueue.main.async { if self.requestId == id { self.complete(reply) } }
       } catch {

@@ -154,11 +154,11 @@ class MallNavigation {
     final last = _lastSeenAt;
     if (last == null || now - last <= positionValidity) return;
     _evidenceAfter = last + positionValidity;
-    _requireNewAnchor();
-    if (cue.kind != MallCueKind.unmapped &&
-        cue.kind != MallCueKind.passageClosed) {
-      _set(MallCueKind.lost, landmark: lastConfirmed?.name);
-    }
+    _losePosition(
+      keepCue:
+          cue.kind == MallCueKind.unmapped ||
+          cue.kind == MallCueKind.passageClosed,
+    );
   }
 
   void observe(MallObservation frame, {required Duration now}) {
@@ -182,10 +182,7 @@ class MallNavigation {
     final anchorView = _map.anchorView(anchor)!;
     _visibleSign = null;
     if (ambiguous) {
-      _requireNewAnchor();
-      if (_incomingId != null) {
-        _set(MallCueKind.lost, landmark: lastConfirmed?.name);
-      }
+      _losePosition(keepCue: _incomingId == null);
       return;
     }
     final signDistance = frame.distances[sign?.viewId];
@@ -200,6 +197,15 @@ class MallNavigation {
           (frame.stationarySample == null ||
               _stepsChanged(_doorSteps, frame.walkingSteps))) {
         _losePosition();
+      }
+      // Progress without a matching pose invalidates the previously spoken
+      // direction; a shop sign or extra steps alone cannot confirm a turn.
+      final cueSteps = cue.kind == MallCueKind.prepareTurn
+          ? _approach?.steps
+          : _anchorSteps;
+      if (cue.direction != null && _motionSince(cueSteps, frame.walkingSteps)) {
+        _losePosition();
+        return;
       }
       if (sign != null) _seeSign(sign, frame);
       return;
@@ -236,7 +242,10 @@ class MallNavigation {
       } else {
         _lastSeenAt = frame.capturedAt;
         _anchorSteps = frame.walkingSteps;
-        if (cue.kind == MallCueKind.checking) _atAnchor();
+        if (cue.kind == MallCueKind.checking ||
+            cue.kind == MallCueKind.prepareTurn) {
+          _atAnchor();
+        }
       }
       return;
     }
@@ -267,9 +276,9 @@ class MallNavigation {
       ? _incomingId != null
       : _map.turn(anchor, edge.id) != null;
 
-  void _losePosition() {
+  void _losePosition({bool keepCue = false}) {
     _requireNewAnchor();
-    _set(MallCueKind.lost, landmark: lastConfirmed?.name);
+    if (!keepCue) _set(MallCueKind.lost, landmark: lastConfirmed?.name);
   }
 
   MallSign? _matchedSign(MallObservation frame) {

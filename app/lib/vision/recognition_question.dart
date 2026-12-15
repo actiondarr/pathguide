@@ -67,21 +67,15 @@ class RecognitionQuestion {
     required bool english,
   }) {
     final found = <String>{};
-    final valid = detections.where((d) {
-      final rect = d.normalizedRect;
-      return rect.isFinite &&
-          !rect.isEmpty &&
-          rect.left >= 0 &&
-          rect.top >= 0 &&
-          rect.right <= 1 &&
-          rect.bottom <= 1;
-    }).toList();
-    final objects = frameObjects(valid, minScore: threshold)
-      ..sort((a, b) {
-        final priority = a.label.priority.compareTo(b.label.priority);
-        if (priority != 0) return priority;
-        return b.score.compareTo(a.score);
-      });
+    final objects =
+        frameObjects(
+          recognitionEvidence(detections, threshold),
+          minScore: threshold,
+        )..sort((a, b) {
+          final priority = a.label.priority.compareTo(b.label.priority);
+          if (priority != 0) return priority;
+          return b.score.compareTo(a.score);
+        });
     for (final object in objects) {
       final type = object.label;
       if (label != null && label != type) continue;
@@ -101,4 +95,43 @@ class RecognitionQuestion {
     }
     return found.take(3).join(english ? '. ' : '。');
   }
+}
+
+/// Only known, announced classes with valid in-frame boxes count as evidence.
+List<Detection> recognitionEvidence(
+  List<Detection> detections,
+  double threshold,
+) => detections.where((d) {
+  final rect = d.normalizedRect;
+  return labelOf(d.id)?.announced == true &&
+      d.score.isFinite &&
+      d.score >= threshold &&
+      d.score <= 1 &&
+      rect.isFinite &&
+      !rect.isEmpty &&
+      rect.left >= 0 &&
+      rect.top >= 0 &&
+      rect.right <= 1 &&
+      rect.bottom <= 1;
+}).toList();
+
+/// Compare local boxes only while an AI interpretation is pending. Keep the
+/// initial evidence as the reference so successive small shifts cannot drift.
+bool sameRecognitionView(List<Detection> before, List<Detection> after) {
+  if (before.length != after.length) return false;
+  final unmatched = after.toList();
+  for (final original in before) {
+    final match = unmatched.indexWhere(
+      (candidate) =>
+          candidate.id == original.id &&
+          FrameRegion.of(candidate) == FrameRegion.of(original) &&
+          (candidate.cx - original.cx).abs() <= .08 &&
+          (candidate.cy - original.cy).abs() <= .08 &&
+          (candidate.w - original.w).abs() <= .08 &&
+          (candidate.h - original.h).abs() <= .08,
+    );
+    if (match < 0) return false;
+    unmatched.removeAt(match);
+  }
+  return true;
 }

@@ -12,6 +12,27 @@ import UIKit
 import XCTest
 
 class RunnerTests: XCTestCase {
+  func testMenuPriceCropUsesGeometryAcrossDishNames() {
+    let dish = CGRect(x: 0.12, y: 0.17, width: 0.30, height: 0.04)
+    let bareAmount = MenuOCRLine(text: "53", box: CGRect(x: 0.72, y: 0.38, width: 0.07, height: 0.03),
+                                 confidence: 0.9)
+    let variants = ["三文治", "沙律", "牛腩鍋", "House Blend"].map { name in
+      MenuOCR.priceRegions([MenuOCRLine(text: name, box: dish, confidence: 0.9), bareAmount])
+    }
+    XCTAssertTrue(variants.dropFirst().allSatisfy { $0 == variants[0] })
+    XCTAssertEqual(variants.first?.count, 2)
+    XCTAssertEqual(variants.first?.first?.minX ?? 0, 0.64, accuracy: 0.001)
+    let rightDish = MenuOCRLine(text: "咖啡", box: CGRect(x: 0.68, y: 0.17, width: 0.08, height: 0.04),
+                                confidence: 0.9)
+    let rightAmount = MenuOCRLine(text: "＄３１", box: CGRect(x: 0.82, y: 0.18, width: 0.07, height: 0.025),
+                                  confidence: 0.9)
+    let leftCrop = MenuOCR.priceRegions([
+      MenuOCRLine(text: "沙律", box: dish, confidence: 0.9), rightDish, rightAmount,
+    ])
+    XCTAssertEqual(leftCrop.count, 2)
+    XCTAssertEqual(leftCrop.last?.minX ?? 0, 0.12, accuracy: 0.001)
+  }
+
   func testOutdoorFacingRequiresFreshStableUprightRearCamera() {
     var window = OutdoorHeadingWindow()
     func sample(_ t: Double, _ degrees: Double, calibrated: Bool = true, moving: Bool = false,

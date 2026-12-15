@@ -92,6 +92,7 @@ void main() {
           ),
           home: MenuPage(
             generalReading: generalReading,
+            photoOnly: false,
             settings: AppSettings.memory(),
             reader: reader,
             speaker: speaker,
@@ -100,6 +101,20 @@ void main() {
         ),
       ),
     );
+  }
+
+  Future<void> openOptions(WidgetTester tester) async {
+    final options = find.text('更多選項');
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    scroll.position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      options,
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(options);
+    await tester.pumpAndSettle();
   }
 
   Future<void> read(WidgetTester tester) async {
@@ -168,6 +183,29 @@ void main() {
     expect(tester.widget<OutlinedButton>(stop).onPressed, isNull);
   });
 
+  testWidgets(
+    'reading starts with one capture action and defaults to guided with a screen reader',
+    (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final reader = FakeMenuReader()..voiceOver = true;
+      await open(tester, reader, MenuTestSpeaker(), generalReading: true);
+      await tester.pumpAndSettle();
+      expect(find.text('拍攝文字'), findsOneWidget);
+      expect(find.text('選取照片'), findsNothing);
+      expect(find.text('語音取景拍攝'), findsNothing);
+      await read(tester);
+      expect(reader.lastSource, MenuImageSource.guided);
+      await openOptions(tester);
+      await tester.tap(find.text('一般相機'));
+      await tester.pumpAndSettle();
+      expect(reader.lastSource, MenuImageSource.camera);
+    },
+  );
+
   testWidgets('large text keeps guided capture reachable on a small phone', (
     tester,
   ) async {
@@ -183,6 +221,7 @@ void main() {
       generalReading: true,
       scale: 2,
     );
+    await openOptions(tester);
     final guided = find.byKey(const ValueKey('guided-capture-menu'));
     await tester.ensureVisible(guided);
     await tester.pumpAndSettle();
@@ -197,6 +236,7 @@ void main() {
   ) async {
     final reader = FakeMenuReader();
     await open(tester, reader, MenuTestSpeaker(), generalReading: true);
+    await openOptions(tester);
     final guided = find.byKey(const ValueKey('guided-capture-menu'));
     expect(tester.getSemantics(guided).label, contains('語音取景拍攝'));
     await tester.tap(guided);
@@ -218,19 +258,72 @@ void main() {
   testWidgets('guided capture keeps menu mode when retaking', (tester) async {
     final reader = FakeMenuReader()..document = sampleMenu();
     await open(tester, reader, MenuTestSpeaker(), generalReading: true);
+    await openOptions(tester);
     final guided = find.byKey(const ValueKey('guided-capture-menu'));
     await tester.tap(guided);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('菜單查價'));
     await tester.tap(find.text('菜單查價'));
     await tester.pumpAndSettle();
+    await openOptions(tester);
     await tester.ensureVisible(guided);
     await tester.tap(guided);
     await tester.pumpAndSettle();
     expect(reader.reads, 2);
     expect(reader.lastSource, MenuImageSource.guided);
     expect(find.text('返回文字結果'), findsOneWidget);
-    expect(find.byKey(const ValueKey('scan-menu')), findsOneWidget);
+    final scan = find.byKey(const ValueKey('scan-menu'));
+    await tester.scrollUntilVisible(
+      scan,
+      -100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(scan, findsOneWidget);
   });
+
+  testWidgets(
+    'photo-only keeps fallback OCR separate from the JPEG and skips menu parsing',
+    (tester) async {
+      const channel = MethodChannel('pathguide.test.photo-only');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        expect(args['photoOnly'], true);
+        expect(args['prepareMenuImage'], true);
+        return {
+          'readingLines': [
+            {
+              'text': '原文',
+              'left': 0,
+              'top': 0,
+              'width': 1,
+              'height': 1,
+              'confidence': .9,
+              'page': 1,
+            },
+          ],
+          'pages': 1,
+          'menuImage': Uint8List.fromList([1]),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final reader = NativeMenuReader(
+        channel: channel,
+        includeGeneral: true,
+        photoOnly: true,
+      );
+      addTearDown(reader.dispose);
+      final document = await reader.read(
+        MenuImageSource.camera,
+        onRecognizing: () {},
+      );
+      expect(document?.readingLines.single.text, '原文');
+      expect(document?.readingPhoto?.jpeg, [1]);
+      expect(document?.readingPhoto?.lines, isEmpty);
+      expect(document?.entries, isEmpty);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 
   testWidgets('only guided capture sends voice settings to iOS', (
     tester,
@@ -305,6 +398,8 @@ void main() {
           100,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
         await tester.tap(target);
         await tester.pumpAndSettle();
       }
@@ -316,33 +411,46 @@ void main() {
       );
       expect(status.label, contains('辨識完成'));
       expect(status.label, contains('部分文字'));
-      expect(status.label, contains('次序待核對'));
+      expect(status.label, contains('未能確認閱讀次序'));
       expect(status.label, isNot(contains('Exit A')));
-      expect(find.text('版面次序待核對，請逐區閱讀。'), findsOneWidget);
+      expect(find.text('未能確認閱讀次序，請靠近啲分開影。'), findsOneWidget);
       expect(find.text('可能只讀到部分文字，可查看現有內容或重拍。'), findsOneWidget);
-      await tap('Exit A');
-      expect(speaker.utterances, ['Exit A']);
-      await tap('重讀上一段');
-      expect(speaker.utterances, ['Exit A', 'Exit A']);
-      final findWords = find.widgetWithText(FilledButton, '找字詞');
-      expect(tester.getSize(findWords).height, greaterThanOrEqualTo(60));
+      await tap('讀手機原文');
+      expect(speaker.utterances.single, contains('未能確認閱讀次序'));
+      expect(speaker.utterances.single, isNot(contains('Exit A')));
+      await openOptions(tester);
+      expect(find.widgetWithText(ListTile, 'Exit A'), findsNothing);
+      expect(find.widgetWithText(ListTile, '告示'), findsNothing);
+      final findWords = find.widgetWithText(ListTile, '找字詞');
+      await tester.ensureVisible(findWords);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(findWords).height, greaterThanOrEqualTo(48));
       await tester.tap(findWords);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextFormField), '告示');
+      await tester.enterText(find.byType(TextFormField), 'Exit');
       await tester.tap(find.widgetWithText(FilledButton, '搜尋'));
       await tester.pumpAndSettle();
-      expect(find.text('Exit A'), findsNothing);
+      expect(speaker.utterances.last, contains('Exit A'));
+      expect(find.widgetWithText(ListTile, 'Exit A'), findsNothing);
       await tester.ensureVisible(find.text('菜單查價'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('菜單查價'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('voice-menu-search')), findsOneWidget);
+      final voice = find.byKey(const ValueKey('voice-menu-search'));
+      await tester.scrollUntilVisible(
+        voice,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(voice, findsOneWidget);
       expect(reader.reads, 1);
+      await openOptions(tester);
       await tester.ensureVisible(find.text('返回文字結果'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('返回文字結果'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ListTile, '告示'), findsOneWidget);
+      await openOptions(tester);
+      expect(find.widgetWithText(ListTile, '告示'), findsNothing);
       reader.document = null;
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('capture-menu')),
@@ -354,6 +462,55 @@ void main() {
       expect(find.text('告示'), findsNothing);
       expect(find.text('重讀上一段'), findsNothing);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'one local reading action reads clear lines without exposing individual fields',
+    (tester) async {
+      final speaker = MenuTestSpeaker();
+      final reader = FakeMenuReader()
+        ..document = parseMenu(
+          [],
+          pages: 1,
+          readingLines: [
+            const MenuLine(
+              text: '第一行',
+              page: 1,
+              left: .1,
+              top: .1,
+              width: .7,
+              height: .04,
+              confidence: .95,
+            ),
+            const MenuLine(
+              text: '錯誤字',
+              page: 1,
+              left: .1,
+              top: .2,
+              width: .7,
+              height: .04,
+              confidence: .2,
+            ),
+            const MenuLine(
+              text: '第三行',
+              page: 1,
+              left: .1,
+              top: .3,
+              width: .7,
+              height: .04,
+              confidence: .95,
+            ),
+          ],
+        );
+      await open(tester, reader, speaker, generalReading: true);
+      await read(tester);
+      expect(find.text('第一行'), findsNothing);
+      expect(find.text('第三行'), findsNothing);
+      await tester.tap(find.text('讀手機原文'));
+      await tester.pumpAndSettle();
+      expect(speaker.utterances.single, contains('第一行。第三行'));
+      expect(speaker.utterances.single, isNot(contains('錯誤字')));
     },
   );
 

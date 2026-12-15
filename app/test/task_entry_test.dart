@@ -12,12 +12,12 @@ void main() {
       expect(find.byType(FilledButton), findsNWidgets(3));
       expect(find.byType(OutlinedButton), findsNothing);
       expect(find.byType(IconButton), findsOneWidget);
-      for (final title in ['即時物件辨識', '路線導航', '閱讀文字']) {
+      for (final title in ['即時物件辨識', '路線導航', 'AI 智能閱讀']) {
         expect(find.widgetWithText(FilledButton, title), findsOneWidget);
       }
       expect(find.text('用相機辨識支援的物件，聽取簡短結果。'), findsOneWidget);
       expect(find.text('戶外步行、室內導航、錄路同重行。'), findsOneWidget);
-      expect(find.text('拍攝或選圖，閱讀文字或查詢菜單價錢。'), findsOneWidget);
+      expect(find.text('開啟相機讀文字或問問題，亦可取消後選相。'), findsOneWidget);
       expect(find.text('室內路線工具（試驗）'), findsNothing);
       expect(find.text('首頁'), findsNothing);
       expect(find.text('描述前方'), findsNothing);
@@ -34,27 +34,21 @@ void main() {
       await t.pumpWidget(const SizedBox());
     },
   );
-  testWidgets(
-    'first-use help can be skipped and is not repeated for that task',
-    (t) async {
-      await t.pumpWidget(PathGuideApp(settings: AppSettings.memory()));
-      await t.pumpAndSettle();
-      await t.tap(find.text('閱讀文字'));
-      await t.pumpAndSettle();
-      expect(find.text('開始前'), findsOneWidget);
-      expect(find.text('拍攝或選取照片，再選擇要讀出的文字。'), findsOneWidget);
-      await t.tap(find.text('略過說明'));
-      await t.pumpAndSettle();
-      expect(find.text('閱讀文字'), findsOneWidget);
-      await t.tap(find.byTooltip('返回'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('閱讀文字'));
-      await t.pumpAndSettle();
-      expect(find.text('開始前'), findsNothing);
-      expect(find.text('閱讀文字'), findsOneWidget);
-      await t.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('reading opens directly even on first use', (t) async {
+    await t.pumpWidget(PathGuideApp(settings: AppSettings.memory()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('AI 智能閱讀'));
+    await t.pumpAndSettle();
+    expect(find.text('開始前'), findsNothing);
+    expect(find.text('AI 智能閱讀'), findsOneWidget);
+    await t.tap(find.byTooltip('返回'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('AI 智能閱讀'));
+    await t.pumpAndSettle();
+    expect(find.text('開始前'), findsNothing);
+    expect(find.text('AI 智能閱讀'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
   for (final language in AppLanguage.values) {
     testWidgets(
       '${language.name}: task help remains usable at double text size',

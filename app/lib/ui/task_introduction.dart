@@ -11,7 +11,7 @@ Future<bool?> showTaskIntroduction(BuildContext context, AppTask task) {
         when !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS =>
       ('喺「路線導航」揀「戶外導航」或者「室內導航」。', '戶外可以搜尋目的地、錄路同重行。室內用同行者已錄嘅商場路網搵舖。'),
     AppTask.navigation => ('喺「戶外導航」搜尋步行目的地。', '先核對地址同路線，再開始導航。'),
-    AppTask.menu => ('拍攝或選取照片，再選擇要讀出的文字。', '如要查菜名及價格，可用同一張照片切換到菜單查價。'),
+    AppTask.menu => ('開啟相機讀文字或問問題，亦可取消後選相。', '拍攝時將鏡頭對準文字，保持平穩，避免反光。'),
     AppTask.routeCamera => (
       '按開始開啟相機，再按「取一張相」檢查畫面。',
       '只暫存一張相；停止或返回會清除，尚未保存為路線。',
