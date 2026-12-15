@@ -248,8 +248,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     invalidateSpeech();
     if (oldDirection != null && next.kind == MallCueKind.checking) {
       final paused = t(
-        '方向提示已暫停，正核對沿途位置。',
-        'Directions paused while your position is checked.',
+        '方向提示已暫停。請企定，保持鏡頭向前，等候重新辨認。',
+        'Directions paused. Stand still with the camera facing forward while your position is checked.',
       );
       unawaited(say(paused));
     } else if (next.kind == MallCueKind.checking ||
@@ -273,8 +273,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
         : mallDirection(settings, cue.direction!);
     return switch (cue.kind) {
       MallCueKind.cameraPaused => t(
-        '相機已中斷，方向提示已暫停。請停低，開相機重新辨認位置同面向。',
-        'Camera interrupted. Directions paused. Stop and restart the camera to check your position and facing.',
+        '方向提示已暫停，相機已中斷。請停低，按「開相機辨認位置」重新開始核對。',
+        'Directions paused. The camera was interrupted. Stop and tap “Start camera to check position”.',
       ),
       MallCueKind.seeking =>
         point == null
@@ -322,8 +322,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                 'Confirmed $point. The rest of the route to ${shop.name} is unrecorded. Directions paused.',
               ),
       MallCueKind.lost => t(
-        '暫時未確認你喺邊。上一個確認位置係 $point。方向提示已暫停。請停低，核對面向，按重新辨認位置。未能確認就請同行者協助。',
-        'Position unavailable. Last confirmed at $point. Directions paused. Stop, check your facing and recheck position. Ask your companion for help if unsure.',
+        '方向提示已暫停。請企定，確認鏡頭冇遮擋，向前等候重新辨認。如果仍然未認到，按「重新辨認位置」，或請同行者協助。',
+        'Directions paused. Stand still, uncover the camera and face forward while your position is checked. If it is still not confirmed, tap “Recheck position” or ask your companion for help.',
       ),
       MallCueKind.passageClosed => t(
         '有路段封閉。方向提示已暫停，請停低重新辨認位置。',

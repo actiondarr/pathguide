@@ -514,6 +514,102 @@ void main() {
     },
   );
 
+  MenuDocument longDocument() => parseMenu(
+    [],
+    pages: 1,
+    readingLines: [
+      for (var i = 18; i >= 1; i--)
+        MenuLine(
+          text: '段落[$i]',
+          page: 1,
+          left: .1,
+          top: .04 * i,
+          width: .7,
+          height: .03,
+          confidence: i == 9 ? .49 : .5,
+        ),
+    ],
+  );
+
+  testWidgets('offline reading continues through every reliable batch', (
+    tester,
+  ) async {
+    final reader = FakeMenuReader()..document = longDocument();
+    final speaker = MenuTestSpeaker();
+    await open(tester, reader, speaker, generalReading: true);
+    await read(tester);
+    await tester.tap(find.text('讀手機原文'));
+    await tester.pumpAndSettle();
+    expect(speaker.utterances, hasLength(3));
+    expect(speaker.utterances.first, endsWith('段落[8]'));
+    expect(speaker.utterances[1], startsWith('段落[10]'));
+    expect(speaker.utterances.last, '段落[18]');
+    expect(
+      RegExp(r'段落\[(\d+)\]')
+          .allMatches(speaker.utterances.join())
+          .map((match) => int.parse(match[1]!)),
+      [for (var i = 1; i <= 18; i++) if (i != 9) i],
+    );
+    expect(reader.reads, 1);
+  });
+
+  for (final action in ['stop', 'retake', 'leave']) {
+    testWidgets('offline reading cancels queued batches on $action', (
+      tester,
+    ) async {
+      final reader = FakeMenuReader()..document = longDocument();
+      final speaker = _HeldMenuSpeaker();
+      await open(tester, reader, speaker, generalReading: true);
+      await read(tester);
+      await tester.tap(find.text('讀手機原文'));
+      await tester.pumpAndSettle();
+      expect(speaker.utterances.single, endsWith('段落[8]'));
+      if (action == 'stop') {
+        await tester.tap(find.text('停止 App 朗讀'));
+      } else if (action == 'retake') {
+        reader.document = sampleMenu();
+        await read(tester);
+      } else {
+        await tester.pumpWidget(const SizedBox());
+      }
+      await tester.pumpAndSettle();
+      expect(speaker.finished.isCompleted, isTrue);
+      expect(speaker.utterances, hasLength(1));
+      expect(reader.reads, action == 'retake' ? 2 : 1);
+    });
+  }
+
+  testWidgets('VoiceOver continues offline only on explicit activation', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(
+          accessibleNavigation: true,
+          supportsAnnounce: true,
+        );
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final reader = FakeMenuReader()..document = longDocument();
+    final speaker = MenuTestSpeaker();
+    await open(tester, reader, speaker, generalReading: true);
+    await read(tester);
+    tester.takeAnnouncements();
+    await tester.tap(find.text('讀手機原文'));
+    await tester.pumpAndSettle();
+    final first = tester.takeAnnouncements().single.message;
+    expect(first, contains('段落[8]'));
+    expect(first, isNot(contains('段落[10]')));
+    expect(first, contains('繼續讀手機原文'));
+    await tester.tap(find.text('繼續讀手機原文'));
+    await tester.pumpAndSettle();
+    expect(tester.takeAnnouncements().single.message, startsWith('段落[10]'));
+    await tester.tap(find.text('繼續讀手機原文'));
+    await tester.pumpAndSettle();
+    expect(tester.takeAnnouncements().single.message, '段落[18]');
+    expect(find.text('讀手機原文'), findsOneWidget);
+    expect(speaker.utterances, isEmpty);
+    expect(reader.reads, 1);
+  });
+
   testWidgets(
     'spoken dish automatically searches and reads price without another confirmation',
     (tester) async {

@@ -184,7 +184,11 @@ void main() {
           original: '',
           pages: 1,
           truncated: false,
-          readingLines: [sample().readingLines.first],
+          readingLimited: true,
+          readingLines: [
+            ...List.filled(8, sample().readingLines.first),
+            sample().readingLines.last,
+          ],
           readingPhoto: (
             jpeg: Uint8List.fromList([1]),
             lines: const <MenuLine>[],
@@ -217,7 +221,10 @@ void main() {
       await tester.ensureVisible(offline);
       await tester.tap(offline);
       await tester.pumpAndSettle();
-      expect(speaker.utterances.last, contains('東翼暫停開放'));
+      expect(speaker.utterances, hasLength(2));
+      expect(speaker.utterances.first, contains('可能只讀到部分文字'));
+      expect(speaker.utterances.first, contains('東翼暫停開放'));
+      expect(speaker.utterances.last, '星期三重開');
       expect(calls, 0);
 
       await tester.tap(find.byKey(const ValueKey('photo-question-submit')));
@@ -227,7 +234,7 @@ void main() {
       await tester.ensureVisible(offline);
       await tester.tap(offline);
       await tester.pumpAndSettle();
-      expect(speaker.utterances.last, contains('東翼暫停開放'));
+      expect(speaker.utterances.last, '星期三重開');
       expect(calls, 1);
       expect(reader.reads, 1);
       expect(find.text('菜單查價'), findsNothing);

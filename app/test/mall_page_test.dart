@@ -667,6 +667,9 @@ void main() {
       final beforeLostRepeat = announcements.length;
       await tapLabel(tester, '重聽下一步');
       expect(announcements.length, beforeLostRepeat + 1);
+      expect(announcements.last, contains('等候重新辨認'));
+      expect(announcements.last, contains('重新辨認位置'));
+      expect(announcements.last, isNot(contains('開相機辨認位置')));
       expect(announcements.last, contains('方向提示已暫停'));
       expect(announcements.last, isNot(contains('右轉')));
       await frame(3, 9);
@@ -678,6 +681,7 @@ void main() {
       expect(announcements.last, contains('方向提示已暫停'));
       await tapLabel(tester, '重聽下一步');
       expect(announcements.last, contains('相機已暫停'));
+      expect(announcements.last, contains('按「開相機辨認位置」'));
       await tapLabel(tester, '開相機辨認位置');
       await waitFor(tester, find.text('暫停導航相機'));
       await frame(3, 6);

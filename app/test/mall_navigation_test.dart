@@ -49,12 +49,16 @@ class Replay {
     );
   }
 
-  void toFork() {
+  void toApproach() {
     see(fork.start.viewId, 0);
     see(fork.start.viewId, 0);
     see(fork.corridor.approachViewId, 3);
     expect(navigation.cue.kind, MallCueKind.prepareTurn);
     expect(navigation.cue.direction, MallDirection.right);
+  }
+
+  void toFork() {
+    toApproach();
     see(fork.corridor.endViewId, 6);
     expect(navigation.cue.kind, MallCueKind.turn);
     expect(navigation.cue.direction, MallDirection.right);
@@ -170,6 +174,64 @@ void main() {
     expect(replay.navigation.cue.kind, MallCueKind.seeking);
     replay.see(fork.start.viewId, 0);
     expect(replay.navigation.cue.kind, MallCueKind.located);
+  });
+
+  for (final stepsAtFork in <int?>[null, 3, 4]) {
+    test('late steps alone cannot confirm a fork ($stepsAtFork)', () {
+      final f = MallFork();
+      final r = Replay(f)..toApproach();
+
+      // The count is missing, frozen, or only one step ahead at first sight.
+      for (final count in [stepsAtFork, 7]) {
+        r.see(f.corridor.endViewId, count);
+        expect(r.navigation.lastConfirmed?.id, f.start.nodeId);
+        expect(r.navigation.cue.direction, isNull);
+      }
+
+      r.see(f.corridor.approachViewId, 9);
+      r.see(f.corridor.endViewId, 12);
+      expect(r.navigation.lastConfirmed?.id, f.corridor.toId);
+      expect(r.navigation.cue.kind, MallCueKind.turn);
+      expect(r.navigation.cue.direction, MallDirection.right);
+    });
+  }
+
+  test('stopping mid-corridor expires the preview before walking resumes', () {
+    final f = MallFork();
+    final r = Replay(f)..toApproach();
+
+    for (var i = 0; i < 6; i++) {
+      r.see(null, 3);
+    }
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    expect(r.navigation.cue.direction, isNull);
+    r.see(f.corridor.endViewId, 6);
+    expect(r.navigation.lastConfirmed?.id, f.start.nodeId);
+    expect(r.navigation.cue.direction, isNull);
+
+    r.see(f.corridor.approachViewId, 8);
+    expect(r.navigation.cue.direction, isNull);
+    r.see(f.corridor.endViewId, 11);
+    expect(r.navigation.cue.kind, MallCueKind.turn);
+    expect(r.navigation.cue.direction, MallDirection.right);
+  });
+
+  test('an ambiguous fork withdraws the preview and discards its approach', () {
+    final f = MallFork();
+    final r = Replay(f)..toApproach();
+
+    r.see(f.corridor.endViewId, 6, competesWith: f.glasses.endViewId);
+    expect(r.navigation.cue.kind, MallCueKind.lost);
+    expect(r.navigation.cue.direction, isNull);
+    r.see(f.corridor.endViewId, 8);
+    expect(r.navigation.lastConfirmed?.id, f.start.nodeId);
+    expect(r.navigation.cue.direction, isNull);
+
+    r.see(f.corridor.approachViewId, 10);
+    r.see(f.corridor.endViewId, 13);
+    expect(r.navigation.lastConfirmed?.id, f.corridor.toId);
+    expect(r.navigation.cue.kind, MallCueKind.turn);
+    expect(r.navigation.cue.direction, MallDirection.right);
   });
 
   test('step counts and ambiguous competing corridors cannot advance', () {

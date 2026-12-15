@@ -63,6 +63,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
   int _speechGeneration = 0;
   String? _speechMessage;
   String? _pendingReadout;
+  List<String> _localContinuation = const [];
   int _voiceGeneration = 0;
   int _visibleLimit = 30;
   late bool _showMenu = !widget.generalReading;
@@ -145,6 +146,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
 
   Future<void> _stop() async {
     _pendingReadout = null;
+    _localContinuation = const [];
     ++_speechGeneration;
     _outputBusy = false;
     try {
@@ -155,7 +157,11 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     _changed();
   }
 
-  Future<void> _say(String text, {bool literal = false}) async {
+  Future<void> _say(
+    String text, {
+    bool literal = false,
+    List<String> localTail = const [],
+  }) async {
     if (!literal) text = context.tr(text);
     final stopping = _stop();
     final generation = _speechGeneration;
@@ -170,7 +176,14 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     try {
       if (MediaQuery.accessibleNavigationOf(context) &&
           MediaQuery.supportsAnnounceOf(context)) {
+        // An announcement completes on dispatch, not when VoiceOver finishes.
+        if (localTail.isNotEmpty) {
+          text = '$text。 ${context.tr('仲有內容，請按「繼續讀手機原文」。')}';
+        }
         await context.announceToScreenReader(text);
+        if (mounted && generation == _speechGeneration) {
+          _localContinuation = localTail;
+        }
       } else {
         if (_speaker is FlutterTtsSpeaker) {
           final tts = _speaker;
@@ -188,6 +201,15 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
         }
         _changed();
         await _speaker.speak(text);
+        for (final batch in localTail) {
+          if (!mounted ||
+              !_foreground ||
+              generation != _speechGeneration ||
+              ModalRoute.of(context)?.isCurrent == false) {
+            return;
+          }
+          await _speaker.speak(batch);
+        }
       }
     } catch (_) {
       failed = true;
@@ -589,15 +611,38 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
     if (result.uncertainOrder) {
       return _say('未能確認閱讀次序，請靠近啲分開影。');
     }
-    final lines = result.lines
-        .where((line) => line.confidence >= .5)
-        .take(9)
-        .map((line) => line.text.trim())
-        .toList();
-    if (lines.isEmpty) return _say('手機未讀到可靠文字。');
+    final remaining = _localContinuation;
+    if (remaining.isNotEmpty) {
+      return _say(
+        remaining.first,
+        literal: true,
+        localTail: remaining.sublist(1),
+      );
+    }
+    // Keep OCR lines intact; limit each utterance, not the document.
+    final batches = <String>[];
+    final batch = StringBuffer();
+    var count = 0;
+    for (final line in result.lines.where((line) => line.confidence >= .5)) {
+      final text = line.text.trim();
+      if (count == 8 || (count > 0 && batch.length + 1 + text.length > 1000)) {
+        batches.add(batch.toString());
+        batch.clear();
+        count = 0;
+      }
+      if (count > 0) batch.write('。');
+      batch.write(text);
+      count++;
+    }
+    if (batch.isNotEmpty) batches.add(batch.toString());
+    if (batches.isEmpty) return _say('手機未讀到可靠文字。');
+    final introduction = _menu.document?.readingLimited == true
+        ? '可能只讀到部分文字，可查看現有內容或重拍。'
+        : '手機辨識，可能有錯漏。';
     return _say(
-      '${context.tr(lines.length > 8 ? '先讀頭八段，其他內容請分開拍。' : '手機辨識，可能有錯漏。')} ${lines.take(8).join('。')}',
+      '${context.tr(introduction)} ${batches.first}',
       literal: true,
+      localTail: batches.sublist(1),
     );
   }
 
@@ -704,6 +749,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
         document != null &&
         (!canReadPhoto || _menu.photoFailed);
     final hasLocalText = sections != null && sections.lines.isNotEmpty;
+    final readLabel = _localContinuation.isEmpty ? '讀手機原文' : '繼續讀手機原文';
     final readOriginal = hasLocalText && _menu.canSearch
         ? () => _readLocal(sections)
         : null;
@@ -813,7 +859,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                 FilledButton.icon(
                   onPressed: readOriginal,
                   icon: const Icon(Icons.volume_up_outlined),
-                  label: const AppText('讀手機原文'),
+                  label: AppText(readLabel),
                 ),
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -916,7 +962,7 @@ class _MenuPageState extends State<MenuPage> with WidgetsBindingObserver {
                       ),
                     if (_photoOnly && hasLocalText && !offerOffline)
                       ListTile(
-                        title: const AppText('讀手機原文'),
+                        title: AppText(readLabel),
                         onTap: readOriginal,
                       ),
                     if (!_photoOnly && hasLocalText)
