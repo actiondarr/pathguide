@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../l10n/app_language.dart';
+import '../vision/result_summary.dart';
+import 'mall_environment_trial.dart';
 
 import '../ui/screen_reader.dart';
 import '../ui/walking_action_button.dart';
@@ -47,6 +52,20 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     shopId: widget.shopId,
   );
   late final _camera = MallCamera();
+  static const _trialBuild = kDebugMode &&
+      bool.fromEnvironment('PATHGUIDE_SHARED_MALL_TRIAL');
+  late final _environmentTrial = MallEnvironmentTrial(
+    prepare: _camera.prepareSharedRecognition,
+    recognize: _camera.recognizeSharedFrame,
+    now: () => _camera.now,
+    available: () => mounted && _camera.running && !_helpOpen && !_ending &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    threshold: () => settings.speakThreshold,
+  );
+
+  void _environmentChanged() {
+    if (mounted) setState(() {});
+  }
   late final Map<String, Uint8List> _references;
   late final Map<String, Uint8List> _entranceImages;
   @override
@@ -89,6 +108,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       speechRate: settings.speechSpeed.rate,
     );
     _camera.addListener(_cameraChanged);
+    if (_trialBuild) _environmentTrial.addListener(_environmentChanged);
     _timer = Timer.periodic(const Duration(milliseconds: 800), (_) => _poll());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_start());
@@ -99,6 +119,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer.cancel();
+    if (_trialBuild) {
+      _environmentTrial.removeListener(_environmentChanged);
+      _environmentTrial.dispose();
+    }
     _camera.removeListener(_cameraChanged);
     _camera.dispose();
     unawaited(stopSpeech());
@@ -120,6 +144,9 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   void _cameraChanged() {
     if (!mounted) return;
+    if (_trialBuild && !_camera.running && _environmentTrial.requested) {
+      _environmentTrial.disable();
+    }
     if (_wasRunning && !_camera.running && !_ending) {
       _navigation.cameraPaused();
       _refresh();
@@ -130,6 +157,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_trialBuild && state != AppLifecycleState.resumed &&
+        _environmentTrial.requested) {
+      _environmentTrial.disable();
+    }
     if (state == AppLifecycleState.resumed &&
         mounted &&
         _displayCue.kind == MallCueKind.cameraPaused) {
@@ -186,7 +217,48 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       _refresh();
     } finally {
       _polling = false;
+      if (_trialBuild && mounted && !_ending && !_helpOpen) {
+        unawaited(_environmentTrial.poll());
+      }
     }
+  }
+
+  Widget _environmentTrialPanel() {
+    final trial = _environmentTrial;
+    final frame = trial.currentFrame;
+    return Column(
+      key: const ValueKey('mall-environment-trial'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(t(
+          '工程試驗：只供停步、有人陪同的測試。不可依賴結果出行或避障。',
+          'Engineering trial: stationary, supervised testing only. Do not rely on results for travel or obstacle avoidance.',
+        )),
+        SwitchListTile(
+          title: Text(t('同幀物件辨識試驗', 'Shared-frame recognition trial')),
+          value: trial.requested,
+          onChanged: _ending || _helpOpen || !_camera.running ||
+                  (trial.busy && !trial.requested)
+              ? null
+              : (enabled) {
+                  if (enabled) {
+                    unawaited(trial.enable());
+                  } else {
+                    trial.disable();
+                  }
+                },
+        ),
+        if (trial.requested)
+          Text(trial.failed
+              ? t('模型未能準備，請關閉試驗再試。', 'Model unavailable. Turn the trial off and retry.')
+              : !trial.ready
+              ? t('正在準備模型。', 'Preparing model.')
+              : frame == null
+              ? t('暫時未有有效辨識結果。', 'No current recognition result.')
+              : appText(resultSummary(frame.detections,
+                  minScore: settings.speakThreshold), settings.language)),
+      ],
+    );
   }
 
   void _repeatGuidance() {
@@ -238,6 +310,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   void _pauseForHelp() {
     _helpOpen = true;
+    if (_trialBuild) _environmentTrial.disable();
     unawaited(stopSpeech());
     _navigation.cameraPaused();
     _refresh();
@@ -407,6 +480,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   Future<void> _end() async {
     if (_ending || _saving) return;
     setState(() => _ending = true);
+    if (_trialBuild) _environmentTrial.disable();
     _navigation.end();
     _refresh();
     final stopped = await _camera.stop();
@@ -544,6 +618,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   ],
                 ),
               ),
+              if (_trialBuild) _environmentTrialPanel(),
               if (_camera.running)
                 MallPreview(
                   key: const ValueKey('mall-guidance-preview'),

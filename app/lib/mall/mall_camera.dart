@@ -93,6 +93,22 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     return stopped;
   }
 
+  // Engineering-only detector borrows this camera's lease. It never updates
+  // the localisation observation, starts another camera, or acquires a lease.
+  Future<bool> prepareSharedRecognition() async {
+    if (_disposed || !running) return false;
+    final epoch = _epoch;
+    final ready = await _source.prepareSharedRecognition();
+    return !_disposed && running && epoch == _epoch && ready;
+  }
+
+  Future<SharedRouteRecognitionFrame?> recognizeSharedFrame(double threshold) async {
+    if (_disposed || !running || _capturing) return null;
+    final epoch = _epoch;
+    final result = await _source.recognizeSharedFrame(threshold: threshold);
+    return !_disposed && running && epoch == _epoch ? result : null;
+  }
+
   Future<MallCapture?> photograph({bool includeText = false}) =>
       _capture((capture, _) async => capture, includeText: includeText);
 
