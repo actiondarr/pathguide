@@ -664,6 +664,10 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       frame.sequence > lastRecognitionSequence else { result(failure("no_frame")); return }
     let header = frame.header(requestID: request, now: now())
     guard valid(header) else { result(failure(validity(header))); return }
+    guard let walking, let captured = header["capturedHostSeconds"] as? Double,
+      walking.stationarySample(at: captured) != nil else {
+      result(failure("motion_unconfirmed")); return
+    }
     recognitionBusy = true
     lastRecognitionStart = started
     lastRecognitionSequence = frame.sequence
@@ -681,6 +685,11 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
         let header = frame.header(requestID: request, now: self.now())
         guard self.valid(header) else { result(self.failure(self.validity(header))); return }
+        guard let walking = self.walking,
+          let current = header["nativeNowHostSeconds"] as? Double,
+          walking.stationarySample(at: current) != nil else {
+          result(self.failure("motion_unconfirmed")); return
+        }
         guard case .success(let output) = inference else {
           result(self.failure("inference_failed")); return
         }

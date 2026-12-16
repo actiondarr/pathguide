@@ -63,7 +63,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     prepare: _camera.prepareSharedRecognition,
     recognize: _camera.recognizeSharedFrame,
     now: () => _camera.now,
-    available: () => _trialAvailable && !_sceneTrial.active,
+    available: () => _trialAvailable && !_sceneTrial.active && _camera.recentlyStationary,
     threshold: () => settings.speakThreshold,
   );
 
@@ -204,7 +204,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   }
 
   void _openSceneTrial() {
-    if (!_sceneTrialBuild || !_sceneTrial.open()) return;
+    if (!_sceneTrialBuild || !_camera.recentlyStationary || !_sceneTrial.open()) return;
     _environmentTrial.disable();
     _navigation.cameraPaused();
     _refresh(force: true);
@@ -239,7 +239,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     final scene = _sceneTrial;
     if (!scene.active) {
       return walkingActionButton(
-        onPressed: _trialAvailable && !scene.busy ? _openSceneTrial : null,
+        onPressed: _trialAvailable && _camera.recentlyStationary && !scene.busy
+            ? _openSceneTrial : null,
         label: Text(t('停步場景試驗', 'Stationary scene trial')),
       );
     }
@@ -453,7 +454,12 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       settled.complete();
       if (_trialBuild && mounted && !_ending && !_helpOpen &&
           !_sceneTrial.active) {
-        unawaited(_environmentTrial.poll());
+        if (!_camera.recentlyStationary && _environmentTrial.requested) {
+          _environmentTrial.disable();
+        } else {
+          unawaited(_environmentTrial.poll());
+        }
+        setState(() {});
       }
     }
   }
@@ -473,7 +479,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
           title: Text(t('同幀物件辨識試驗', 'Shared-frame recognition trial')),
           value: trial.requested,
           onChanged: _ending || _helpOpen || !_camera.running ||
-                  _sceneTrial.active || (trial.busy && !trial.requested)
+                  _sceneTrial.active || (!trial.requested &&
+                      (trial.busy || !_camera.recentlyStationary))
               ? null
               : (enabled) {
                   if (enabled) {
@@ -892,14 +899,29 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                           label: Text(t('重新辨認位置', 'Recheck position')),
                         ),
                     walkingActionButton(
-                      primary: true,
                       onPressed: _ending || _saving ? null : _end,
                       label: Text(t('結束導航', 'End guidance')),
                     ),
                   ],
                 ),
               ),
-              if (_trialBuild) _environmentTrialPanel(),
+              if (_trialBuild) ...[
+                _environmentTrialPanel(),
+                ExpansionTile(
+                  title: Text(t('室內定位工程診斷', 'Indoor localisation diagnostics')),
+                  children: [
+                    Text('Camera: ${_camera.status.name}'),
+                    Text('Position cue: ${_displayCue.kind.name}'),
+                    Text('Motion: ${_walkingStatus ?? "unknown"}'),
+                    Text('Stationary sample: ${_camera.recentlyStationary}'),
+                    Text('Observation: ${_camera.lastDiagnostic?.stage.name ?? "none"}'),
+                    if (_camera.lastDiagnostic?.status case final status?)
+                      Text('Capture status: $status'),
+                    if (_camera.lastDiagnostic case final diagnostic?)
+                      Text('Observation elapsed: ${diagnostic.elapsed.inMilliseconds} ms'),
+                  ],
+                ),
+              ],
               if (_camera.running)
                 MallPreview(
                   key: const ValueKey('mall-guidance-preview'),

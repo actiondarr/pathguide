@@ -7,6 +7,7 @@ import '../route_memory/route_frame_quality.dart';
 import '../route_memory/route_landmark_client.dart';
 import '../route_memory/route_observation_source.dart';
 import 'mall_navigation.dart';
+import 'mall_capture_diagnostics.dart';
 import 'mall_entrance_alignment.dart';
 import 'mall_recording.dart';
 
@@ -43,6 +44,14 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
   bool get running => status == RouteCaptureStatus.running;
   bool get supported => _source.supported;
   Duration get now => _clock.elapsed;
+  MallCaptureDiagnostic? lastDiagnostic;
+  Duration? _stationaryAt;
+  bool get recentlyStationary => _stationaryAt != null &&
+      now - _stationaryAt! < const Duration(seconds: 1);
+
+  void _diagnose(MallCaptureStage stage, Duration began, {String? status}) {
+    lastDiagnostic = MallCaptureDiagnostic(stage, now - began, status: status);
+  }
 
   void _report(RouteCaptureStatus next) {
     if (_disposed || status == next) return;
@@ -59,6 +68,8 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     }
     final epoch = ++_epoch;
     _lastTextAt = null;
+    _stationaryAt = null;
+    lastDiagnostic = null;
     _report(RouteCaptureStatus.starting);
     final next = await _source.start(
       routeId: id,
@@ -77,6 +88,8 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     final pending = _stopping;
     if (pending != null) return pending;
     _epoch++;
+    _stationaryAt = null;
+    lastDiagnostic = null;
     _report(RouteCaptureStatus.stopping);
     final stopping = _stop(reason);
     _stopping = stopping;
@@ -118,7 +131,8 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
       final result = await _source.capture();
       final frame = result.keyframe;
       if (_disposed || !running || epoch != _epoch || frame == null) return null;
-      if (!await RouteFrameQuality.usable(frame)) return null;
+      if (!mallFrameHasStillness(frame.observation) ||
+          !await RouteFrameQuality.usable(frame)) return null;
       return !_disposed && running && epoch == _epoch ? frame.bytes : null;
     } catch (_) {
       return null;
@@ -205,17 +219,33 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final result = await _source.capture();
       final frame = result.keyframe;
-      if (_epoch != epoch || frame == null) return null;
+      if (_epoch != epoch) return null;
+      if (frame == null) {
+        if (navigation) {
+          _stationaryAt = null;
+          _diagnose(MallCaptureStage.capture, requestedAt, status: result.status.name);
+        }
+        return null;
+      }
       final age = (frame.observation['ageMs'] as num).toDouble();
       // The request duration is a conservative upper bound on delivery time.
       final capturedAt =
           requestedAt - Duration(microseconds: (age * 1000).ceil());
       if (!await RouteFrameQuality.usable(frame) || _epoch != epoch) {
+        if (navigation && _epoch == epoch) {
+          _stationaryAt = null;
+          _diagnose(MallCaptureStage.quality, requestedAt);
+        }
         return null;
       }
       final readyAt = now;
       if (navigation && readyAt - capturedAt > MallNavigation.maximumFrameAge) {
+        _stationaryAt = null;
+        _diagnose(MallCaptureStage.expired, requestedAt);
         return null;
+      }
+      if (navigation) {
+        _stationaryAt = mallFrameHasStillness(frame.observation) ? capturedAt : null;
       }
       var readText = includeText;
       if (navigation && readText) {
@@ -229,8 +259,23 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
       final analysis = await _analyzer.analyze(frame, includeText: readText);
       if (_epoch != epoch) return null;
       final value = await use(MallCapture(frame, analysis), capturedAt);
-      return _epoch == epoch && !_disposed ? value : null;
+      if (_epoch != epoch || _disposed) return null;
+      if (navigation) {
+        final expired = now - capturedAt > MallNavigation.maximumFrameAge;
+        if (expired || value == null) {
+          _stationaryAt = null;
+          _diagnose(expired ? MallCaptureStage.expired : MallCaptureStage.analysis,
+              requestedAt);
+          return null;
+        }
+        _diagnose(MallCaptureStage.observed, requestedAt);
+      }
+      return value;
     } catch (_) {
+      if (navigation && _epoch == epoch) {
+        _stationaryAt = null;
+        _diagnose(MallCaptureStage.analysis, requestedAt);
+      }
       return null;
     } finally {
       _capturing = false;
