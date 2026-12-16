@@ -1,4 +1,5 @@
 import '../ui/screen_reader.dart';
+import '../ui/walking_action_button.dart';
 import '../l10n/app_language.dart';
 import '../feedback/feedback_page.dart';
 import '../feedback/feedback_trace.dart';
@@ -569,21 +570,11 @@ class _NavigationPageState extends State<NavigationPage>
   Widget _button(String text, VoidCallback? action, {bool primary = false}) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
-        child: primary
-            ? FilledButton(
-                onPressed: action,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                child: AppText(text),
-              )
-            : OutlinedButton(
-                onPressed: action,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                child: AppText(text),
-              ),
+        child: walkingActionButton(
+          primary: primary,
+          onPressed: action,
+          label: AppText(text),
+        ),
       );
 
   bool get _canChooseDestination => !_nav.busy && !_listening;

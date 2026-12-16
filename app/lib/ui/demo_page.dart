@@ -1,4 +1,5 @@
 import 'screen_reader.dart';
+import 'walking_action_button.dart';
 import 'recognition_question_dialog.dart';
 import '../vision/recognition_question.dart';
 import '../vision/question_intent.dart';
@@ -1364,12 +1365,13 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: FilledButton(
+                    child: walkingActionButton(
                       key: const ValueKey('recognition-start-pause'),
+                      primary: true,
                       onPressed: _requestedRunning
                           ? _pauseRecognition
                           : _startRecognition,
-                      child: AppText(
+                      label: AppText(
                         _requestedRunning
                             ? '暫停辨識'
                             : _statusError != null
@@ -1379,11 +1381,11 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                     ),
                   ),
                   Expanded(
-                    child: OutlinedButton.icon(
+                    child: walkingActionButton(
                       key: const ValueKey<String>('vision-settings-button'),
                       focusNode: _settingsFocus,
                       onPressed: _showControls,
-                      icon: const Icon(Icons.tune_rounded),
+                      icon: Icons.tune_rounded,
                       label: const AppText('更多操作'),
                     ),
                   ),

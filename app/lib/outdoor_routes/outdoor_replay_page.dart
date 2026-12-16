@@ -26,6 +26,7 @@ import '../route_memory/route_package.dart';
 import '../tts/announcer.dart';
 import 'outdoor_replay.dart';
 import '../ui/screen_reader.dart';
+import '../ui/walking_action_button.dart';
 import 'outdoor_route_page_state.dart';
 import 'outdoor_track.dart';
 
@@ -876,12 +877,33 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                     if (_headingMessage case final message?)
                       Text(message).withLiveStatus(context.needsLiveRegion),
                   ],
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: _repeat,
-                      icon: const Icon(Icons.replay),
-                      label: Text(tr('重聽下一步', 'Repeat next step')),
+                  FocusTraversalGroup(
+                    child: Column(
+                      key: const ValueKey('outdoor-replay-walking-actions'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        walkingActionButton(
+                          onPressed: _leaving ? null : _repeat,
+                          icon: Icons.replay,
+                          label: Text(tr('重聽下一步', 'Repeat next step')),
+                        ),
+                        walkingActionButton(
+                          onPressed: _leaving
+                              ? null
+                              : state == OutdoorReplayState.paused
+                              ? _begin
+                              : _pause,
+                          label: Text(
+                            state == OutdoorReplayState.paused
+                                ? tr('繼續重行', 'Resume replay')
+                                : tr('暫停', 'Pause'),
+                          ),
+                        ),
+                        walkingActionButton(
+                          onPressed: _leaving ? null : _back,
+                          label: Text(tr('結束重行', 'End replay')),
+                        ),
+                      ],
                     ),
                   ),
                   if (_showStartNotes) _startClues(),
@@ -931,22 +953,6 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                       ),
                     ),
                   ),
-                if (state != OutdoorReplayState.arrived) ...[
-                  OutlinedButton(
-                    onPressed: _back,
-                    child: Text(tr('結束重行', 'End replay')),
-                  ),
-                  OutlinedButton(
-                    onPressed: state == OutdoorReplayState.paused
-                        ? _begin
-                        : _pause,
-                    child: Text(
-                      state == OutdoorReplayState.paused
-                          ? tr('繼續重行', 'Resume replay')
-                          : tr('暫停', 'Pause'),
-                    ),
-                  ),
-                ],
                 if (const {
                   OutdoorReplayState.wrongStart,
                   OutdoorReplayState.reverse,

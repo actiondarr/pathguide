@@ -774,6 +774,17 @@ void main() {
         await go(5, 8, 0, 90);
         await go(11, 22, 0, 90);
         final repeat = find.text('重聽下一步');
+        final actions = find.byKey(
+          const ValueKey('outdoor-replay-walking-actions'),
+        );
+        for (final label in ['重聽下一步', '暫停', '結束重行']) {
+          final button = find.descendant(
+            of: actions,
+            matching: find.widgetWithText(OutlinedButton, label),
+          );
+          expect(button, findsOneWidget);
+          expect(t.getSize(button).height, greaterThanOrEqualTo(56));
+        }
         await t.tap(repeat);
         await t.pumpAndSettle();
         expect(speech.spoken.last, contains('米後左轉'));

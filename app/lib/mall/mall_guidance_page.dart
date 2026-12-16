@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../ui/screen_reader.dart';
+import '../ui/walking_action_button.dart';
 import '../route_memory/route_observation_source.dart';
 import '../navigation/navigation_help.dart';
 import '../navigation/route_speech.dart';
@@ -480,63 +481,65 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   key: const ValueKey('mall-walking-actions'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    OutlinedButton.icon(
+                    walkingActionButton(
                       onPressed: _ending ? null : _repeatGuidance,
-                      icon: const Icon(Icons.replay),
+                      icon: Icons.replay,
                       label: Text(t('重聽下一步', 'Repeat next instruction')),
                     ),
-                    OutlinedButton(
+                    walkingActionButton(
                       onPressed: _ending ? null : _readPosition,
-                      child: Text(t('我喺邊', 'Where am I?')),
+                      label: Text(t('我喺邊', 'Where am I?')),
                     ),
                     if (_camera.running)
-                      OutlinedButton(
+                      walkingActionButton(
                         onPressed: _ending
                             ? null
                             : () => _camera.stop(
                                 reason: RouteCaptureStatus.paused,
                               ),
-                        child: Text(t('暫停導航相機', 'Pause guidance camera')),
+                        label: Text(t('暫停導航相機', 'Pause guidance camera')),
                       )
                     else if (_camera.status ==
                         RouteCaptureStatus.stopUnconfirmed)
-                      OutlinedButton(
+                      walkingActionButton(
                         onPressed: _ending ? null : _camera.stop,
-                        child: Text(t('重試停止相機', 'Retry stopping camera')),
+                        label: Text(t('重試停止相機', 'Retry stopping camera')),
                       )
                     else if (!waitingForCamera &&
                         !_ending &&
                         _displayCue.kind != MallCueKind.ended)
-                      OutlinedButton(
+                      walkingActionButton(
                         onPressed: _camera.supported ? _start : null,
-                        child: Text(
+                        label: Text(
                           t('開相機辨認位置', 'Start camera to check position'),
                         ),
                       ),
                     if (_camera.running)
                       if (_displayCue.kind == MallCueKind.arrived)
-                        FilledButton(
+                        walkingActionButton(
+                          primary: true,
                           onPressed: _ending
                               ? null
                               : () {
                                   _navigation.recheckEntrance(_camera.now);
                                   _refresh();
                                 },
-                          child: Text(t('再確認入口', 'Check entrance again')),
+                          label: Text(t('再確認入口', 'Check entrance again')),
                         )
                       else
-                        OutlinedButton(
+                        walkingActionButton(
                           onPressed: _ending
                               ? null
                               : () {
                                   _navigation.seekPosition(now: _camera.now);
                                   _refresh(force: true);
                                 },
-                          child: Text(t('重新辨認位置', 'Recheck position')),
+                          label: Text(t('重新辨認位置', 'Recheck position')),
                         ),
-                    FilledButton(
+                    walkingActionButton(
+                      primary: true,
                       onPressed: _ending || _saving ? null : _end,
-                      child: Text(t('結束導航', 'End guidance')),
+                      label: Text(t('結束導航', 'End guidance')),
                     ),
                   ],
                 ),
