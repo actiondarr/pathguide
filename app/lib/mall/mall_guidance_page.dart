@@ -205,6 +205,36 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     unawaited(say(status ?? _message(_displayCue)));
   }
 
+  String _lastPositionMessage() {
+    final last = _navigation.lastConfirmed;
+    return last == null
+        ? t('暫時未確認你喺邊。', 'Your position has not been confirmed.')
+        : t(
+            '最近確認位置係 ${last.name}。',
+            'Last confirmed position was ${last.name}.',
+          );
+  }
+
+  void _readPosition() {
+    if (_ending || _helpOpen) return;
+    if (_camera.running && _walkingWarning == null) {
+      _navigation.tick(_camera.now);
+      if (_navigation.cue != _displayCue) {
+        // Prefer the new loss-of-position announcement to an older readback.
+        _refresh();
+        return;
+      }
+    }
+    final sign = _camera.running && _walkingWarning == null
+        ? _navigation.visibleSign
+        : null;
+    unawaited(say([
+      _lastPositionMessage(),
+      if (sign != null)
+        t('鏡頭見到店招 $sign。', 'The camera sees the sign $sign.'),
+    ].join(' ')));
+  }
+
   void _pauseForHelp() {
     _helpOpen = true;
     unawaited(stopSpeech());
@@ -405,7 +435,6 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     final cameraStatus = mallCameraStatus(settings, _camera.status);
     final reportId = _navigation.passageToReport;
     final report = _saved.map.segments[reportId];
-    final last = _navigation.lastConfirmed;
     return PopScope<MallSavedMap>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -440,76 +469,96 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
-              OutlinedButton.icon(
-                onPressed: _ending ? null : _repeatGuidance,
-                icon: const Icon(Icons.replay),
-                label: Text(t('重聽下一步', 'Repeat next instruction')),
+              Text(
+                _lastPositionMessage(),
+                key: const ValueKey('mall-last-confirmed-position'),
               ),
-              if (_camera.running) ...[
+              // Primary actions precede the optional visual preview and route
+              // maintenance actions in both reading and keyboard traversal.
+              FocusTraversalGroup(
+                child: Column(
+                  key: const ValueKey('mall-walking-actions'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _ending ? null : _repeatGuidance,
+                      icon: const Icon(Icons.replay),
+                      label: Text(t('重聽下一步', 'Repeat next instruction')),
+                    ),
+                    OutlinedButton(
+                      onPressed: _ending ? null : _readPosition,
+                      child: Text(t('我喺邊', 'Where am I?')),
+                    ),
+                    if (_camera.running)
+                      OutlinedButton(
+                        onPressed: _ending
+                            ? null
+                            : () => _camera.stop(
+                                reason: RouteCaptureStatus.paused,
+                              ),
+                        child: Text(t('暫停導航相機', 'Pause guidance camera')),
+                      )
+                    else if (_camera.status ==
+                        RouteCaptureStatus.stopUnconfirmed)
+                      OutlinedButton(
+                        onPressed: _ending ? null : _camera.stop,
+                        child: Text(t('重試停止相機', 'Retry stopping camera')),
+                      )
+                    else if (!waitingForCamera &&
+                        !_ending &&
+                        _displayCue.kind != MallCueKind.ended)
+                      OutlinedButton(
+                        onPressed: _camera.supported ? _start : null,
+                        child: Text(
+                          t('開相機辨認位置', 'Start camera to check position'),
+                        ),
+                      ),
+                    if (_camera.running)
+                      if (_displayCue.kind == MallCueKind.arrived)
+                        FilledButton(
+                          onPressed: _ending
+                              ? null
+                              : () {
+                                  _navigation.recheckEntrance(_camera.now);
+                                  _refresh();
+                                },
+                          child: Text(t('再確認入口', 'Check entrance again')),
+                        )
+                      else
+                        OutlinedButton(
+                          onPressed: _ending
+                              ? null
+                              : () {
+                                  _navigation.seekPosition(now: _camera.now);
+                                  _refresh(force: true);
+                                },
+                          child: Text(t('重新辨認位置', 'Recheck position')),
+                        ),
+                    FilledButton(
+                      onPressed: _ending || _saving ? null : _end,
+                      child: Text(t('結束導航', 'End guidance')),
+                    ),
+                  ],
+                ),
+              ),
+              if (_camera.running)
                 MallPreview(
                   key: const ValueKey('mall-guidance-preview'),
                   builder: widget.previewBuilder,
                 ),
-                if (_displayCue.kind == MallCueKind.arrived)
-                  FilledButton(
-                    onPressed: () {
-                      _navigation.recheckEntrance(_camera.now);
-                      _refresh();
-                    },
-                    child: Text(t('再確認入口', 'Check entrance again')),
-                  )
-                else ...[
-                  OutlinedButton(
-                    onPressed: () {
-                      _navigation.seekPosition(now: _camera.now);
-                      _refresh(force: true);
-                    },
-                    child: Text(t('重新辨認位置', 'Recheck position')),
-                  ),
-                  if (report != null && _unsavedClosure == null)
-                    OutlinedButton(
-                      onPressed: () => _block(report.id),
-                      child: Text(
-                        t(
-                          '標記 ${_saved.map.nodes[report.fromId]!.name} 至 ${_saved.map.nodes[report.toId]!.name} 封閉',
-                          'Mark ${_saved.map.nodes[report.fromId]!.name} to ${_saved.map.nodes[report.toId]!.name} closed',
-                        ),
-                      ),
+              if (_camera.running &&
+                  _displayCue.kind != MallCueKind.arrived &&
+                  report != null &&
+                  _unsavedClosure == null)
+                OutlinedButton(
+                  onPressed: _ending ? null : () => _block(report.id),
+                  child: Text(
+                    t(
+                      '標記 ${_saved.map.nodes[report.fromId]!.name} 至 ${_saved.map.nodes[report.toId]!.name} 封閉',
+                      'Mark ${_saved.map.nodes[report.fromId]!.name} to ${_saved.map.nodes[report.toId]!.name} closed',
                     ),
-                ],
-                OutlinedButton(
-                  onPressed: () =>
-                      _camera.stop(reason: RouteCaptureStatus.paused),
-                  child: Text(t('暫停導航相機', 'Pause guidance camera')),
+                  ),
                 ),
-              ] else if (_camera.status == RouteCaptureStatus.stopUnconfirmed)
-                OutlinedButton(
-                  onPressed: _camera.stop,
-                  child: Text(t('重試停止相機', 'Retry stopping camera')),
-                )
-              else if (!waitingForCamera &&
-                  !_ending &&
-                  _displayCue.kind != MallCueKind.ended)
-                OutlinedButton(
-                  onPressed: _camera.supported ? _start : null,
-                  child: Text(t('開相機辨認位置', 'Start camera to check position')),
-                ),
-              OutlinedButton(
-                onPressed: () => say(
-                  [
-                    if (last != null)
-                      t(
-                        '最近確認位置係 ${last.name}。',
-                        'Last confirmed position was ${last.name}.',
-                      )
-                    else
-                      t('暫時未確認你喺邊。', 'Your position has not been confirmed.'),
-                    if (_navigation.visibleSign case final sign?)
-                      t('鏡頭見到店招 $sign。', 'The camera sees the sign $sign.'),
-                  ].join(' '),
-                ),
-                child: Text(t('我喺邊', 'Where am I?')),
-              ),
               if (_unsavedClosure != null) ...[
                 Text(
                   t(
@@ -518,14 +567,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   ),
                 ),
                 OutlinedButton(
-                  onPressed: _saving ? null : _saveClosure,
+                  onPressed: _saving || _ending ? null : _saveClosure,
                   child: Text(t('重試儲存封路', 'Retry saving closure')),
                 ),
               ],
-              FilledButton(
-                onPressed: _ending || _saving ? null : _end,
-                child: Text(t('結束導航', 'End guidance')),
-              ),
             ],
           ),
         ),

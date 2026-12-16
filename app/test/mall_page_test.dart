@@ -790,6 +790,45 @@ void main() {
       expect(native.current?['trackWalking'], isTrue);
       expect(announcements.last, contains('地下 · 萬寧 · 向 KFC'));
 
+      final actions = find.byKey(const ValueKey('mall-walking-actions'));
+      final preview = find.byKey(const ValueKey('mall-guidance-preview'));
+      expect(actions, findsOneWidget);
+      for (final label in [
+        '重聽下一步',
+        '我喺邊',
+        '暫停導航相機',
+        '重新辨認位置',
+        '結束導航',
+      ]) {
+        expect(
+          find.descendant(of: actions, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      final list = tester.widget<ListView>(
+        find.descendant(
+          of: find.byType(MallGuidancePage),
+          matching: find.byType(ListView),
+        ).first,
+      );
+      final children = (list.childrenDelegate as SliverChildListDelegate)
+          .children;
+      expect(
+        children.indexWhere((w) => w is FocusTraversalGroup),
+        lessThan(
+          children.indexWhere(
+            (w) => w.key == const ValueKey('mall-guidance-preview'),
+          ),
+        ),
+      );
+      expect(preview, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('mall-last-confirmed-position')),
+        findsOneWidget,
+      );
+      await tapLabel(tester, '我喺邊');
+      expect(announcements.last, '暫時未確認你喺邊。');
+
       Future<void> frame(int reference, int steps) async {
         final expected = compared + 1;
         next = (reference, steps);
@@ -849,6 +888,9 @@ void main() {
       native.sendEvent('paused');
       await waitFor(tester, find.text('開相機辨認位置'));
       expect(announcements.last, contains('方向提示已暫停'));
+      await tapLabel(tester, '我喺邊');
+      expect(announcements.last, contains('最近確認位置'));
+      expect(announcements.last, isNot(contains('鏡頭見到店招')));
       await tapLabel(tester, '重聽下一步');
       expect(announcements.last, contains('相機已暫停'));
       expect(announcements.last, contains('按「開相機辨認位置」'));
