@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "scope": "A0/A1/A8 remote evidence only; A2 static candidate check",
+  "commonBase": "0453d547d5f0d85d62c6a550bda105b329089122",
+  "remoteRefs": {
+    "main": "1facec90cea640702001fee4807c1344d007d5d8",
+    "feature/cross-platform-navigation": "c0c469858913903866ebdce9e26b63eb24913a10",
+    "trial/iphone-testing": "c796bf3147f58e0250876433f576fa64061c431c",
+    "reports/progress": "2a1ac9c167c708f719e1b8f676e9d1160d0f49be",
+    "review/blind-first-walking-u1-20261216": "63865a544be081bed83500de538e717a23183f8a"
+  },
+  "comparisons": [
+    {
+      "base": "main",
+      "head": "F",
+      "ahead": 220,
+      "behind": 0,
+      "filesReturned": 300,
+      "fileListMayBeCapped": true
+    },
+    {
+      "base": "F",
+      "head": "T",
+      "ahead": 10,
+      "behind": 0,
+      "filesReturned": 43
+    },
+    {
+      "base": "F",
+      "head": "P",
+      "ahead": 1,
+      "behind": 0,
+      "filesReturned": 1
+    },
+    {
+      "base": "T",
+      "head": "U latest",
+      "ahead": 11,
+      "behind": 0,
+      "filesReturned": 25
+    },
+    {
+      "base": "U common",
+      "head": "U latest",
+      "ahead": 2,
+      "behind": 0,
+      "filesReturned": 12
+    }
+  ],
+  "openPullRequests": [
+    {
+      "number": 1,
+      "head": "feature/cross-platform-navigation",
+      "base": "main"
+    }
+  ],
+  "limitations": [
+    "Local W working tree, staged/unstaged/untracked changes and private backup not accessible",
+    "B1 combined patch not located in common base tree; do not claim it applied",
+    "EchoScape v0.3 report not retrieved in current session",
+    "No merge, release, device installation, deployment, deletion or dependency change"
+  ],
+  "a1": {
+    "source": "Pinned common base; source inspection, not real-device/VoiceOver evidence",
+    "entries": [
+      {
+        "entry": "首頁 / 即時物件辨識",
+        "implementation": "AppShell → DemoPage",
+        "evidence": "app/lib/ui/app_shell.dart:191–204"
+      },
+      {
+        "entry": "首頁 / 路線導航",
+        "implementation": "NavigationHubPage → outdoor hub or MallPage; indoor capability gated",
+        "evidence": "app/lib/ui/app_shell.dart:205–225"
+      },
+      {
+        "entry": "戶外",
+        "implementation": "Search, record and saved routes; record and library capability gated",
+        "evidence": "app/lib/navigation/navigation_hub_page.dart:74–101"
+      },
+      {
+        "entry": "商場",
+        "implementation": "Choose map and start, search shop, guide if same-floor route exists; companion recording and map extension",
+        "evidence": "app/lib/mall/mall_page.dart:444–499, 619–655"
+      },
+      {
+        "entry": "AI 智能閱讀",
+        "implementation": "MenuPage(generalReading:true,openCameraOnEntry:true)",
+        "evidence": "app/lib/ui/app_shell.dart:304–309"
+      },
+      {
+        "entry": "設定 / 開發測試",
+        "implementation": "RouteCapturePage, RouteMemoryMockPage, GraphReplayPage, DepthPage and developer recognition",
+        "evidence": "app/lib/ui/app_shell.dart:226–265"
+      }
+    ],
+    "findings": [
+      "MallGuidancePage instantiates MallCamera independently; common recognition/scene are debug and compile-flag gated, not a completed shared recognition session",
+      "Developer cross-floor mock is not actual localization",
+      "VoiceOver route selection, focus, task cancellation and speech handoff need physical iPhone acceptance"
+    ]
+  },
+  "a8": {
+    "retain": [
+      {
+        "path": "app/test/legacy/recorded_route_controller.dart",
+        "consumers": [
+          "app/test/route_journey_page_test.dart",
+          "app/test/route_record_replay_test.dart"
+        ]
+      },
+      {
+        "path": "app/test/legacy/route_journey_page.dart",
+        "consumers": [
+          "app/test/route_journey_page_test.dart"
+        ]
+      },
+      {
+        "path": "app/test/legacy/route_learning_review_page.dart",
+        "consumers": [
+          "app/test/route_learning_review_page_test.dart"
+        ]
+      },
+      {
+        "path": "app/lib/route_memory/route_memory_mock_page.dart",
+        "consumers": [
+          "app/lib/ui/app_shell.dart"
+        ]
+      },
+      {
+        "path": "app/lib/route_memory/cross_floor_contract.dart",
+        "consumers": [
+          "app/lib/route_memory/route_memory_mock_page.dart",
+          "app/test/route_record_replay_test.dart"
+        ]
+      },
+      {
+        "path": "app/lib/route_memory/encrypted_route_store.dart",
+        "consumers": [
+          "app/lib/mall/mall_store.dart",
+          "app/lib/outdoor_routes/outdoor_route_store.dart"
+        ]
+      },
+      {
+        "path": "app/lib/route_memory/route_localizer.dart",
+        "consumers": [
+          "app/lib/mall/mall_navigation.dart",
+          "app/lib/mall/mall_store.dart"
+        ]
+      }
+    ],
+    "dependencyManifestsInspected": [
+      "app/pubspec.yaml",
+      "backend/functions/package.json"
+    ],
+    "fullDependencyAudit": "not run; no files established safe to delete"
+  },
+  "a2": {
+    "candidateCommit": "87b3fa871be8ac03c45c7e10fc972a8eb05c2403",
+    "staticCheck": "PASS: original eight gate predicate strings present in identical order in both remote source versions",
+    "automatedFlutterTests": "NOT RUN",
+    "deviceAcceptance": "NOT RUN"
+  },
+  "rollback": {
+    "candidateParent": "0453d547d5f0d85d62c6a550bda105b329089122",
+    "localBackupProcedure": "On Mac record git status and HEAD; save staged/unstaged binary diffs plus separately copy untracked files and app/device/cloud private data into access-controlled storage; verify checksums and recovery before integration. Do not reset, clean, force push or move tags. Revert candidate commits individually on an integration branch if needed.",
+    "completed": "remote immutable commit references verified; no local backup performed"
+  }
+}
