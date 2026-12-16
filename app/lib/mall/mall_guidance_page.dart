@@ -6,6 +6,11 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../l10n/app_language.dart';
 import '../vision/result_summary.dart';
+import '../scene/scene_backend.dart';
+import '../secure_id.dart';
+import '../tts/announcer.dart';
+import '../tts/speech_coordinator.dart';
+import 'mall_stationary_scene_trial.dart';
 import 'mall_environment_trial.dart';
 
 import '../ui/screen_reader.dart';
@@ -58,13 +63,217 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     prepare: _camera.prepareSharedRecognition,
     recognize: _camera.recognizeSharedFrame,
     now: () => _camera.now,
-    available: () => mounted && _camera.running && !_helpOpen && !_ending &&
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    available: () => _trialAvailable && !_sceneTrial.active,
     threshold: () => settings.speakThreshold,
   );
 
+  static const _sceneTrialBuild = _trialBuild &&
+      bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED');
+  bool get _trialAvailable =>
+      mounted && _camera.running && !_helpOpen && !_ending &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  late final _sceneTrial = MallStationarySceneTrial(
+    capture: () async {
+      await _pollSettled?.future;
+      if (!_trialAvailable || !_sceneTrial.active) return null;
+      return _camera.captureTrialScene();
+    },
+    describe: (photo, current) async {
+      final reply = await FirebaseSceneBackend().describe(
+        photo, newSecureId(), isCurrent: current,
+      );
+      return reply.text;
+    },
+    available: () => _trialAvailable,
+  );
+  Completer<void>? _pollSettled;
+  late final _trialVoice = SpeechCoordinator(_MallTrialOutput(this));
+  late final _trialAnnouncer = Announcer(
+    speaker: _MallTrialEnvironmentOutput(this),
+    minSpeakScore: settings.speakThreshold,
+  );
+  int _trialSpeechEpoch = 0;
+  int? _lastTrialSpokenSequence;
+  bool _autoTrialObjects = false;
+  String? _trialSpeechText, _environmentNotice;
+
   void _environmentChanged() {
+    if (!mounted) return;
+    final frame = _environmentTrial.currentFrame;
+    if (frame == null) {
+      _trialAnnouncer.enabled = false;
+      unawaited(_trialVoice.stopOwned(SpeechChannel.environment));
+      if (!_environmentTrial.requested) {
+        _autoTrialObjects = false;
+        _lastTrialSpokenSequence = null;
+        _trialAnnouncer.reset();
+      }
+    } else if (_autoTrialObjects && settings.objectSpeech &&
+        !MediaQuery.accessibleNavigationOf(context) &&
+        !_sceneTrial.active &&
+        _lastTrialSpokenSequence != frame.sequence) {
+      _lastTrialSpokenSequence = frame.sequence;
+      _trialAnnouncer.minSpeakScore = settings.speakThreshold;
+      _trialAnnouncer.enabled = true;
+      _trialAnnouncer.onFrame(frame.detections);
+      final speech = _trialAnnouncer.lastSpeech;
+      if (speech != null) unawaited(speech.catchError((Object _) {}));
+    }
+    setState(() {});
+  }
+
+  void _sceneChanged() {
     if (mounted) setState(() {});
+  }
+
+  @override
+  Future<void> say(String message, {bool Function()? isCurrent}) async {
+    if (!_trialBuild) {
+      await super.say(message, isCurrent: isCurrent);
+      return;
+    }
+    final epoch = ++_trialSpeechEpoch;
+    invalidateSpeech();
+    try {
+      await _trialVoice.speakNavigation(
+        message,
+        isCurrent: () => mounted && !_helpOpen && !_ending &&
+            epoch == _trialSpeechEpoch && (isCurrent?.call() ?? true),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> stopSpeech() async {
+    if (!_trialBuild) {
+      await super.stopSpeech();
+      return;
+    }
+    ++_trialSpeechEpoch;
+    invalidateSpeech();
+    await _trialVoice.stop();
+  }
+
+  Future<void> _trialOutputSpeak(String text) async {
+    if (!mounted || _helpOpen || _ending ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    if (MediaQuery.accessibleNavigationOf(context)) {
+      if (MediaQuery.supportsAnnounceOf(context)) {
+        await context.announceToScreenReader(text);
+      } else {
+        setState(() => _trialSpeechText = text);
+      }
+      return;
+    }
+    await routeSpeaker.speak(text);
+  }
+
+  Future<void> _trialOutputStop() async {
+    if (mounted && _trialSpeechText != null) {
+      setState(() => _trialSpeechText = null);
+    }
+    await routeSpeaker.stop();
+  }
+
+  bool _environmentCurrent(SharedRouteRecognitionFrame frame) =>
+      _trialAvailable && !_sceneTrial.active &&
+      identical(_environmentTrial.currentFrame, frame);
+
+  Future<void> _readTrialEnvironment() async {
+    final frame = _environmentTrial.currentFrame;
+    if (frame == null || !_environmentCurrent(frame)) return;
+    if (_trialVoice.owner == SpeechChannel.navigation) {
+      setState(() => _environmentNotice = t(
+        '導航提示優先，請稍後重聽。',
+        'Navigation speech has priority. Try again shortly.',
+      ));
+      return;
+    }
+    setState(() => _environmentNotice = null);
+    final summary = appText(
+      resultSummary(frame.detections, minScore: settings.speakThreshold),
+      settings.language,
+    );
+    try {
+      await _trialVoice.channel(SpeechChannel.environment).trySpeak(
+        summary,
+        isCurrent: () => _environmentCurrent(frame),
+      );
+    } catch (_) {}
+  }
+
+  void _openSceneTrial() {
+    if (!_sceneTrialBuild || !_sceneTrial.open()) return;
+    _environmentTrial.disable();
+    _navigation.cameraPaused();
+    _refresh(force: true);
+  }
+
+  void _closeSceneTrial({required bool resume}) {
+    if (!_sceneTrial.active) return;
+    _sceneTrial.close();
+    unawaited(_trialVoice.stopOwned(SpeechChannel.scene));
+    if (resume && _trialAvailable) {
+      _navigation.seekPosition(now: _camera.now);
+      _refresh(force: true);
+    }
+  }
+
+  Future<void> _readSceneTrial() async {
+    final text = _sceneTrial.description;
+    if (text == null || !_sceneTrial.active || !_trialAvailable) return;
+    try {
+      await _trialVoice.speakScene(
+        '${t('拍攝時相片描述，唔係目前環境或導航指示。', 'Description of the captured photo, not current surroundings or directions.')} $text',
+        isCurrent: () => _trialAvailable && _sceneTrial.active &&
+            _sceneTrial.description == text,
+        onEvent: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  Widget _sceneTrialPanel() {
+    final scene = _sceneTrial;
+    if (!scene.active) {
+      return walkingActionButton(
+        onPressed: _trialAvailable && !scene.busy ? _openSceneTrial : null,
+        label: Text(t('停步場景試驗', 'Stationary scene trial')),
+      );
+    }
+    return Column(
+      key: const ValueKey('mall-stationary-scene-trial'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(t(
+          '導航已暫停。請保持停步。按同意後，只拍攝一張相片交現有 Qwen 服務分析，受帳號及費用限制。相片描述唔代表目前環境。',
+          'Guidance is paused. Stay still. If you agree, one photo is sent to the existing Qwen service, subject to account and cost limits. The description does not represent current surroundings.',
+        )),
+        if (!scene.attempted)
+          walkingActionButton(
+            onPressed: _trialAvailable && !scene.busy
+                ? () => unawaited(scene.submitWithConsent())
+                : null,
+            label: Text(t('同意並拍攝一張相片', 'Agree and capture one photo')),
+          ),
+        if (scene.busy)
+          Text(t('相片描述處理中；可以返回導航。', 'Analysing the photo; you may return to guidance.')),
+        if (scene.failed)
+          Text(t('未能取得相片描述。', 'Photo description unavailable.')),
+        if (scene.description case final description?) ...[
+          Text(t('拍攝時相片描述', 'Captured photo description')),
+          Text(description),
+          walkingActionButton(
+            onPressed: _readSceneTrial,
+            label: Text(t('重聽相片描述', 'Hear photo description')),
+          ),
+        ],
+        walkingActionButton(
+          primary: true,
+          onPressed: () => _closeSceneTrial(resume: true),
+          label: Text(t('返回導航並重新定位', 'Return to guidance and recheck position')),
+        ),
+      ],
+    );
   }
   late final Map<String, Uint8List> _references;
   late final Map<String, Uint8List> _entranceImages;
@@ -108,7 +317,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       speechRate: settings.speechSpeed.rate,
     );
     _camera.addListener(_cameraChanged);
-    if (_trialBuild) _environmentTrial.addListener(_environmentChanged);
+    if (_trialBuild) {
+      _environmentTrial.addListener(_environmentChanged);
+      _sceneTrial.addListener(_sceneChanged);
+    }
     _timer = Timer.periodic(const Duration(milliseconds: 800), (_) => _poll());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_start());
@@ -122,6 +334,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     if (_trialBuild) {
       _environmentTrial.removeListener(_environmentChanged);
       _environmentTrial.dispose();
+      _sceneTrial.removeListener(_sceneChanged);
+      _sceneTrial.dispose();
     }
     _camera.removeListener(_cameraChanged);
     _camera.dispose();
@@ -144,12 +358,14 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   void _cameraChanged() {
     if (!mounted) return;
-    if (_trialBuild && !_camera.running && _environmentTrial.requested) {
-      _environmentTrial.disable();
+    final hadScene = _trialBuild && _sceneTrial.active;
+    if (_trialBuild && !_camera.running) {
+      if (_environmentTrial.requested) _environmentTrial.disable();
+      if (hadScene) _closeSceneTrial(resume: false);
     }
     if (_wasRunning && !_camera.running && !_ending) {
       _navigation.cameraPaused();
-      _refresh();
+      _refresh(force: hadScene);
     }
     _wasRunning = _camera.running;
     setState(() {});
@@ -157,9 +373,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_trialBuild && state != AppLifecycleState.resumed &&
-        _environmentTrial.requested) {
-      _environmentTrial.disable();
+    if (_trialBuild && state != AppLifecycleState.resumed) {
+      if (_environmentTrial.requested) _environmentTrial.disable();
+      _closeSceneTrial(resume: false);
+      unawaited(stopSpeech());
     }
     if (state == AppLifecycleState.resumed &&
         mounted &&
@@ -185,20 +402,24 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   };
 
   Future<void> _poll() async {
-    if (!mounted || !_camera.running || _ending) return;
+    if (!mounted || !_camera.running || _ending ||
+        (_trialBuild && _sceneTrial.active)) return;
     if (_walkingWarning == null) {
       _navigation.tick(_camera.now);
       _refresh();
     }
     if (_polling) return;
     _polling = true;
+    final settled = Completer<void>();
+    _pollSettled = settled;
     try {
       final result = await _camera.observe(
         _references,
         entranceImages: _entranceImages,
         hasSigns: _navigation.hasSigns,
       );
-      if (!mounted || _ending || !_camera.running || result == null) return;
+      if (!mounted || _ending || !_camera.running || result == null ||
+          (_trialBuild && _sceneTrial.active)) return;
       final previousWarning = _walkingWarning;
       final status = switch (result.walkingStatus) {
         'available' || 'pending' || 'denied' => result.walkingStatus,
@@ -217,7 +438,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       _refresh();
     } finally {
       _polling = false;
-      if (_trialBuild && mounted && !_ending && !_helpOpen) {
+      _pollSettled = null;
+      settled.complete();
+      if (_trialBuild && mounted && !_ending && !_helpOpen &&
+          !_sceneTrial.active) {
         unawaited(_environmentTrial.poll());
       }
     }
@@ -238,7 +462,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
           title: Text(t('同幀物件辨識試驗', 'Shared-frame recognition trial')),
           value: trial.requested,
           onChanged: _ending || _helpOpen || !_camera.running ||
-                  (trial.busy && !trial.requested)
+                  _sceneTrial.active || (trial.busy && !trial.requested)
               ? null
               : (enabled) {
                   if (enabled) {
@@ -257,12 +481,35 @@ class _MallGuidancePageState extends State<MallGuidancePage>
               ? t('暫時未有有效辨識結果。', 'No current recognition result.')
               : appText(resultSummary(frame.detections,
                   minScore: settings.speakThreshold), settings.language)),
+        if (trial.requested) ...[
+          walkingActionButton(
+            onPressed: frame != null ? _readTrialEnvironment : null,
+            label: Text(t('重聽環境（試驗）', 'Hear surroundings (trial)')),
+          ),
+          if (_environmentNotice != null) Text(_environmentNotice!),
+          if (!MediaQuery.accessibleNavigationOf(context))
+            SwitchListTile(
+              title: Text(t('自動物件播報（試驗）', 'Automatic object prompts (trial)')),
+              value: _autoTrialObjects,
+              onChanged: trial.ready ? (enabled) {
+                setState(() => _autoTrialObjects = enabled);
+                if (!enabled) {
+                  unawaited(_trialAnnouncer.cancel().catchError((Object _) {}));
+                }
+              } : null,
+            ),
+        ],
+        if (_sceneTrialBuild) _sceneTrialPanel(),
       ],
     );
   }
 
   void _repeatGuidance() {
     if (_ending) return;
+    if (_trialBuild && _sceneTrial.active) {
+      unawaited(say(_message(_displayCue)));
+      return;
+    }
     String? status;
     if (_camera.running) {
       if (_walkingWarning == null) _navigation.tick(_camera.now);
@@ -290,6 +537,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   void _readPosition() {
     if (_ending || _helpOpen) return;
+    if (_trialBuild && _sceneTrial.active) {
+      unawaited(say(_lastPositionMessage()));
+      return;
+    }
     if (_camera.running && _walkingWarning == null) {
       _navigation.tick(_camera.now);
       if (_navigation.cue != _displayCue) {
@@ -310,7 +561,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   void _pauseForHelp() {
     _helpOpen = true;
-    if (_trialBuild) _environmentTrial.disable();
+    if (_trialBuild) {
+      _environmentTrial.disable();
+      _closeSceneTrial(resume: false);
+    }
     unawaited(stopSpeech());
     _navigation.cameraPaused();
     _refresh();
@@ -350,6 +604,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
     final oldDirection = _displayCue.direction;
     setState(() => _displayCue = next);
     invalidateSpeech();
+    if (_trialBuild) ++_trialSpeechEpoch;
     if (oldDirection != null && next.kind == MallCueKind.checking) {
       final paused = t(
         '方向提示已暫停。請企定，保持鏡頭向前，等候重新辨認。',
@@ -358,7 +613,9 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       unawaited(say(paused));
     } else if (next.kind == MallCueKind.checking ||
         next.kind == MallCueKind.ended) {
-      if (!MediaQuery.accessibleNavigationOf(context)) {
+      if (_trialBuild) {
+        unawaited(stopSpeech());
+      } else if (!MediaQuery.accessibleNavigationOf(context)) {
         unawaited(routeSpeaker.stop());
       }
     } else {
@@ -367,6 +624,12 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   }
 
   String _message(MallCue cue) {
+    if (_trialBuild && _sceneTrial.active) {
+      return t(
+        '導航已暫停。請保持停步，場景試驗結束後重新定位。',
+        'Guidance is paused. Stay still and recheck your position after the scene trial.',
+      );
+    }
     if (cue.kind == MallCueKind.seeking && _walkingWarning != null) {
       return _walkingWarning!;
     }
@@ -480,7 +743,10 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   Future<void> _end() async {
     if (_ending || _saving) return;
     setState(() => _ending = true);
-    if (_trialBuild) _environmentTrial.disable();
+    if (_trialBuild) {
+      _environmentTrial.disable();
+      _closeSceneTrial(resume: false);
+    }
     _navigation.end();
     _refresh();
     final stopped = await _camera.stop();
@@ -538,12 +804,15 @@ class _MallGuidancePageState extends State<MallGuidancePage>
             children: [
               if (cameraStatus != null) Text(cameraStatus),
               Semantics(
-                liveRegion: context.needsLiveRegion,
+                liveRegion: !_trialBuild && context.needsLiveRegion,
                 child: Text(
                   _message(_displayCue),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
+              if (_trialBuild && context.needsLiveRegion &&
+                  _trialSpeechText != null)
+                Semantics(liveRegion: true, child: Text(_trialSpeechText!)),
               Text(
                 _lastPositionMessage(),
                 key: const ValueKey('mall-last-confirmed-position'),
@@ -588,7 +857,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                           t('開相機辨認位置', 'Start camera to check position'),
                         ),
                       ),
-                    if (_camera.running)
+                    if (_camera.running &&
+                        !(_trialBuild && _sceneTrial.active))
                       if (_displayCue.kind == MallCueKind.arrived)
                         walkingActionButton(
                           primary: true,
@@ -625,6 +895,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                   builder: widget.previewBuilder,
                 ),
               if (_camera.running &&
+                  !(_trialBuild && _sceneTrial.active) &&
                   _displayCue.kind != MallCueKind.arrived &&
                   report != null &&
                   _unsavedClosure == null)
@@ -655,4 +926,45 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       ),
     );
   }
+}
+
+
+/// One output adapter for the explicitly enabled engineering build.
+class _MallTrialOutput implements Speaker {
+  _MallTrialOutput(this.page);
+  final _MallGuidancePageState page;
+
+  @override
+  Future<void> speak(String text) => page._trialOutputSpeak(text);
+  @override
+  Future<void> stop() => page._trialOutputStop();
+  @override
+  Future<List<String>> languages() => page.routeSpeaker.languages();
+}
+
+/// Automatic readouts retain the exact frame and cannot preempt navigation.
+class _MallTrialEnvironmentOutput implements CoordinatedSpeaker {
+  _MallTrialEnvironmentOutput(this.page);
+  final _MallGuidancePageState page;
+
+  @override
+  Future<bool> trySpeak(String text, {required bool Function() isCurrent}) async {
+    final frame = page._environmentTrial.currentFrame;
+    if (frame == null) return false;
+    return page._trialVoice.channel(SpeechChannel.environment).trySpeak(
+      appText(text, page.settings.language),
+      isCurrent: () => isCurrent() && page._autoTrialObjects &&
+          page.settings.objectSpeech && page._environmentCurrent(frame),
+    );
+  }
+
+  @override
+  Future<void> speak(String text) async {
+    await trySpeak(text, isCurrent: () => true);
+  }
+
+  @override
+  Future<void> stop() => page._trialVoice.stopOwned(SpeechChannel.environment);
+  @override
+  Future<List<String>> languages() => page.routeSpeaker.languages();
 }

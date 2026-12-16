@@ -109,6 +109,24 @@ class MallCamera extends ChangeNotifier with WidgetsBindingObserver {
     return !_disposed && running && epoch == _epoch ? result : null;
   }
 
+  /// Stationary, explicit scene trial only. No landmark analysis or storage.
+  Future<Uint8List?> captureTrialScene() async {
+    if (_disposed || !running || _capturing) return null;
+    final epoch = _epoch;
+    _capturing = true;
+    try {
+      final result = await _source.capture();
+      final frame = result.keyframe;
+      if (_disposed || !running || epoch != _epoch || frame == null) return null;
+      if (!await RouteFrameQuality.usable(frame)) return null;
+      return !_disposed && running && epoch == _epoch ? frame.bytes : null;
+    } catch (_) {
+      return null;
+    } finally {
+      _capturing = false;
+    }
+  }
+
   Future<MallCapture?> photograph({bool includeText = false}) =>
       _capture((capture, _) async => capture, includeText: includeText);
 
