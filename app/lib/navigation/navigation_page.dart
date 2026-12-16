@@ -654,11 +654,9 @@ class _NavigationPageState extends State<NavigationPage>
       color: Theme.of(context).colorScheme.surface,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: FocusTraversalGroup(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: WalkingActionGroup(
+          groupKey: const ValueKey('outdoor-search-walking-actions'),
+          children: [
               Row(
                 children: [
                   Expanded(
@@ -728,8 +726,7 @@ class _NavigationPageState extends State<NavigationPage>
                   ),
                 ],
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

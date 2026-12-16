@@ -50,3 +50,26 @@ Widget walkingActionButton({
           label: label,
         );
 }
+
+/// Shared traversal and sizing for task action groups. Callers retain task
+/// and camera ownership. The group key remains on the Column.
+class WalkingActionGroup extends StatelessWidget {
+  const WalkingActionGroup({
+    super.key,
+    this.groupKey,
+    required this.children,
+  });
+
+  final Key? groupKey;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => FocusTraversalGroup(
+    child: Column(
+      key: groupKey,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+}

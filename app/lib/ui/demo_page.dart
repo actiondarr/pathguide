@@ -1353,11 +1353,9 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: FocusTraversalGroup(
-                child: Column(
-                  key: const ValueKey('explore-walking-actions'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+              child: WalkingActionGroup(
+                groupKey: const ValueKey('explore-walking-actions'),
+                children: [
                     Row(
                       children: [
                         Expanded(
@@ -1417,8 +1415,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                         ),
                       ],
                     ),
-                  ],
-                ),
+                ],
               ),
             ),
           ],

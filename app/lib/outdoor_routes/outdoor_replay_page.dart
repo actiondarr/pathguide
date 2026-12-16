@@ -877,11 +877,9 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                     if (_headingMessage case final message?)
                       Text(message).withLiveStatus(context.needsLiveRegion),
                   ],
-                  FocusTraversalGroup(
-                    child: Column(
-                      key: const ValueKey('outdoor-replay-walking-actions'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
+                  WalkingActionGroup(
+                    groupKey: const ValueKey('outdoor-replay-walking-actions'),
+                    children: [
                         walkingActionButton(
                           onPressed: _leaving ? null : _repeat,
                           icon: Icons.replay,
@@ -903,8 +901,7 @@ class _OutdoorReplayPageState extends OutdoorRoutePageState<OutdoorReplayPage> {
                           onPressed: _leaving ? null : _back,
                           label: Text(tr('結束重行', 'End replay')),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
                   if (_showStartNotes) _startClues(),
                   if (_sceneSupported) ...[

@@ -837,11 +837,9 @@ class _MallGuidancePageState extends State<MallGuidancePage>
               ),
               // Primary actions precede the optional visual preview and route
               // maintenance actions in both reading and keyboard traversal.
-              FocusTraversalGroup(
-                child: Column(
-                  key: const ValueKey('mall-walking-actions'),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+              WalkingActionGroup(
+                groupKey: const ValueKey('mall-walking-actions'),
+                children: [
                     walkingActionButton(
                       onPressed: _ending ? null : _repeatGuidance,
                       icon: Icons.replay,
@@ -902,8 +900,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
                       onPressed: _ending || _saving ? null : _end,
                       label: Text(t('結束導航', 'End guidance')),
                     ),
-                  ],
-                ),
+                ],
               ),
               if (_trialBuild) ...[
                 _environmentTrialPanel(),

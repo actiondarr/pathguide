@@ -128,6 +128,19 @@ void main() {
     expect(session.rangeM, isNull);
     expect(session.status, 'stale');
   });
+  testWidgets('delivery age consumes the existing depth validity budget', (tester) async {
+    await session.start();
+    source.sample(1, extra: {'ageMs': 300});
+    source.sample(1.15, extra: {'ageMs': 300});
+    source.sample(1.3, extra: {'ageMs': 300});
+    expect(session.rangeM, 2);
+    await tester.pump(const Duration(milliseconds: 499));
+    expect(session.rangeM, 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(session.rangeM, isNull);
+    expect(session.status, 'stale');
+    await session.stop();
+  });
   test('interruption stops and ignores all later frames', () async {
     await session.start();
     source.stable();

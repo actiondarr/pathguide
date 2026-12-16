@@ -152,9 +152,11 @@ class DepthSession extends ChangeNotifier {
     unawaited(stop(reason: 'failed'));
   }
 
-  void _armExpiry() {
+  void _armExpiry({double ageMs = 0}) {
     _expiry?.cancel();
-    _expiry = Timer(const Duration(milliseconds: 800), () {
+    // Count delivery age against the existing 800 ms validity budget.
+    final remaining = 800 - ageMs.ceil();
+    _expiry = Timer(Duration(milliseconds: remaining), () {
       if (_disposed || !running) return;
       _clear('stale');
       _changed();
@@ -185,7 +187,7 @@ class DepthSession extends ChangeNotifier {
       return;
     }
     _lastTimestamp = time;
-    _armExpiry();
+    _armExpiry(ageMs: age);
     if (state == 'objects' && objectsEnabled) {
       final width = number('viewWidth'), height = number('viewHeight');
       final rotation = event['rotation'];
