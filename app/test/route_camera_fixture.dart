@@ -17,7 +17,7 @@ class RouteNativeFixture {
   bool delayStart = false, delayCapture = false;
   String stopStatus = 'stopped';
   Completer<Object?>? startReply, captureReply;
-  Map<String, Object?>? capturedResponse;
+  Map<String, Object?>? capturedResponse, captureArgs;
   Map<String, Object?> Function(Map<String, Object?>)? changeCapture;
 
   void attach() {
@@ -37,6 +37,7 @@ class RouteNativeFixture {
         case 'cancelKeyframe':
           return {...args, 'status': 'cancelled'};
         case 'captureKeyframe':
+          captureArgs = args;
           final response = <String, Object?>{
             'status': 'captured',
             'jpeg': jpeg,

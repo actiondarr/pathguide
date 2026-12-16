@@ -125,6 +125,49 @@ void main() {
     });
   }
 
+  test('same-frame probe is opt-in, bound to the keyframe and diagnostic only', () async {
+    final native = RouteNativeFixture()..attach();
+    addTearDown(native.detach);
+    final source = RouteObservationSource(supported: true);
+    addTearDown(source.stop);
+    var mismatched = false;
+    native.changeCapture = (value) {
+      final header = value['header'] as Map<String, Object?>;
+      return {
+        ...value,
+        'sharedFrameProbe': {
+          'requestId': header['requestId'],
+          'sequence': mismatched ? 999 : header['sequence'],
+          'clockEpoch': header['clockEpoch'],
+          'rotationDegrees': header['rotationDegrees'],
+          'status': 'prepared',
+          'inputSize': 640,
+          'elapsedMs': 12.0,
+          'valueCount': 640 * 640 * 3,
+          'uprightWidth': header['uprightWidth'],
+          'uprightHeight': header['uprightHeight'],
+          'unexpected': 'discarded',
+        },
+      };
+    };
+    await source.start(routeId: 'probe-route', routeVersion: 1);
+    final normal = await source.capture();
+    expect(normal.status, RouteCaptureStatus.captured);
+    expect(native.captureArgs!.containsKey('probeSharedFrame'), isFalse);
+    expect(normal.sharedFrameProbe, isNull);
+
+    final probed = await source.capture(probeSharedFrame: true);
+    expect(native.captureArgs!['probeSharedFrame'], isTrue);
+    expect(probed.status, RouteCaptureStatus.captured);
+    expect(probed.sharedFrameProbe?['status'], 'prepared');
+    expect(probed.sharedFrameProbe?['sequence'], probed.keyframe!.observation['sequence']);
+    expect(probed.sharedFrameProbe!.containsKey('unexpected'), isFalse);
+    mismatched = true;
+    final invalidProbe = await source.capture(probeSharedFrame: true);
+    expect(invalidProbe.status, RouteCaptureStatus.captured);
+    expect(invalidProbe.sharedFrameProbe, isNull);
+  });
+
   test('walking is opt-in and signals must match the current session', () async {
     final native = RouteNativeFixture()..attach();
     final camera = RouteObservationSource(supported: true);

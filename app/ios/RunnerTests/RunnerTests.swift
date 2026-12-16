@@ -540,6 +540,62 @@ class RunnerTests: XCTestCase {
     stopRoute(plugin)
   }
 
+  #if DEBUG
+  func testRouteSharedFrameProbeUsesOneCameraAndSameCaptureIdentity() throws {
+    let driver = RouteTestDriver(), coordinator = CameraCoordinator()
+    let pixels = try gradientBuffer(width: 8, height: 6, fullRange: true)
+    let plugin = routePlugin(driver, coordinator: coordinator, encoder: { frame in
+      XCTAssertTrue(frame.pixels === pixels)
+      XCTAssertEqual(frame.sequence, 1)
+      XCTAssertEqual(frame.rotation, 90)
+      return RouteEncodedKeyframe(data: Data([1,2,3]), width: 6, height: 8)
+    })
+    startRoute(plugin)
+    let time = CMTime(seconds: 99.9, preferredTimescale: 1000)
+    driver.frames[0](pixels, time, time)
+
+    let ordinary = expectation(description: "ordinary route capture has no probe")
+    plugin.handle(FlutterMethodCall(methodName: "captureKeyframe",
+      arguments: routeArgs(request: "ordinary"))) { value in
+      let result = value as? [String: Any]
+      XCTAssertEqual(result?["status"] as? String, "captured")
+      XCTAssertNil(result?["sharedFrameProbe"])
+      ordinary.fulfill()
+    }
+    wait(for: [ordinary], timeout: 5)
+
+    let checked = expectation(description: "both consumers use one route snapshot")
+    var args = routeArgs(request: "probe")
+    args["probeSharedFrame"] = true
+    plugin.handle(FlutterMethodCall(methodName: "captureKeyframe", arguments: args)) { value in
+      defer { checked.fulfill() }
+      guard let result = value as? [String: Any],
+        let header = result["header"] as? [String: Any],
+        let probe = result["sharedFrameProbe"] as? [String: Any] else {
+        return XCTFail("missing engineering probe")
+      }
+      XCTAssertEqual(result["status"] as? String, "captured")
+      XCTAssertEqual(probe["status"] as? String, "prepared")
+      XCTAssertEqual(probe["requestId"] as? String, header["requestId"] as? String)
+      XCTAssertEqual(probe["clockEpoch"] as? String, header["clockEpoch"] as? String)
+      XCTAssertEqual(probe["sequence"] as? Int64, header["sequence"] as? Int64)
+      XCTAssertEqual(probe["rotationDegrees"] as? Int, 90)
+      XCTAssertEqual(probe["uprightWidth"] as? Int, 6)
+      XCTAssertEqual(probe["uprightHeight"] as? Int, 8)
+      XCTAssertEqual(probe["valueCount"] as? Int, 640 * 640 * 3)
+      XCTAssertNotNil(probe["elapsedMs"] as? Double)
+      XCTAssertNil(probe["values"])
+      XCTAssertNil(probe["detections"])
+      XCTAssertEqual(driver.starts, 1)
+      XCTAssertEqual(driver.stops, 0)
+    }
+    wait(for: [checked], timeout: 10)
+    stopRoute(plugin)
+    XCTAssertEqual(coordinator.currentStatus, .idle)
+    XCTAssertNil(routeQuery(plugin, method: "captureKeyframe")["sharedFrameProbe"])
+  }
+  #endif
+
   func testRouteUnknownFutureAndStaleClocksNeverEncode() throws {
     let driver = RouteTestDriver()
     var encodes = 0

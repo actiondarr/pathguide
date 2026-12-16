@@ -438,7 +438,7 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       let header = frame.header(requestID: requestID, now: now())
       guard valid(header) else { result(["status": validity(header), "header": header]); return }
       if call.method == "latestObservation" { result(["status": "available", "header": header]); return }
-      capture(frame, requestID: requestID, result: result)
+      capture(frame, requestID: requestID, probeSharedFrame: args["probeSharedFrame"] as? Bool == true, result: result)
     default: result(FlutterMethodNotImplemented)
     }
   }
@@ -566,12 +566,58 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let old = pending; pending = nil
     old?.reply.finish(failure("cancelled"))
   }
-  private func capture(_ frame: RouteCameraFrame, requestID: String, result: @escaping FlutterResult) {
+  // Explicit engineering probe only. Normal route capture performs no model
+  // preprocessing, and this path cannot publish detections or navigation cues.
+  #if DEBUG
+  private static func sharedFrameProbe(_ frame: RouteCameraFrame, requestID: String) -> [String: Any] {
+    let inputSize = 640 // Current detector manifest; diagnostic profile only.
+    let started = ProcessInfo.processInfo.systemUptime
+    var report: [String: Any] = [
+      "requestId": requestID, "sequence": frame.sequence,
+      "clockEpoch": frame.context.epoch.uuidString,
+      "rotationDegrees": frame.rotation, "inputSize": inputSize,
+      "status": "preprocess_failed",
+    ]
+    do {
+      let prepared = try IOSFramePreprocessor.prepare(pixelBuffer: frame.pixels,
+        inputSize: inputSize, rotationDegrees: frame.rotation)
+      guard prepared.values.count == inputSize * inputSize * 3,
+        prepared.values.allSatisfy({ $0.isFinite }) else {
+        report["elapsedMs"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        return report
+      }
+      report["status"] = "prepared"
+      report["valueCount"] = prepared.values.count
+      report["uprightWidth"] = prepared.uprightWidth
+      report["uprightHeight"] = prepared.uprightHeight
+    } catch {
+      // No pixel contents, tensor values, or sensitive file paths are reported.
+    }
+    report["elapsedMs"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
+    return report
+  }
+  #endif
+
+  private func capture(_ frame: RouteCameraFrame, requestID: String, probeSharedFrame: Bool,
+                       result: @escaping FlutterResult) {
     guard encodingToken == nil else { result(failure("busy")); return }
     let token = UUID(), reply = CameraOnceReply<Any?>(result)
     pending = (requestID, token, reply); encodingToken = token
     imageQueue.async {
       let encoded = Result { try self.encoder(frame) }
+      // Use the exact retained pixel buffer, orientation and identity used for
+      // the JPEG. Stay on the existing bounded image queue so camera handoff
+      // still waits for all work to drain. Never enqueue per-frame work.
+      let probe: [String: Any]?
+      #if DEBUG
+      if probeSharedFrame, case .success = encoded {
+        probe = Self.sharedFrameProbe(frame, requestID: requestID)
+      } else {
+        probe = nil
+      }
+      #else
+      probe = nil
+      #endif
       DispatchQueue.main.async {
         if self.encodingToken == token { self.encodingToken = nil }
         guard self.pending?.token == token else { return }
@@ -590,9 +636,11 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           max(value.width, value.height) <= RouteKeyframeEncoder.maxSide else {
           reply.finish(self.failure("encoding_failed")); return
         }
-        reply.finish(["status": "captured", "header": header, "jpeg": FlutterStandardTypedData(bytes: value.data),
+        var response: [String: Any] = ["status": "captured", "header": header, "jpeg": FlutterStandardTypedData(bytes: value.data),
           "sha256": SHA256.hash(data: value.data).map { String(format: "%02x", $0) }.joined(),
-          "width": value.width, "height": value.height, "orientation": "up", "byteCount": value.data.count])
+          "width": value.width, "height": value.height, "orientation": "up", "byteCount": value.data.count]
+        if let probe { response["sharedFrameProbe"] = probe }
+        reply.finish(response)
       }
     }
   }

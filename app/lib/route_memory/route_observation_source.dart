@@ -63,9 +63,12 @@ class RouteKeyframe {
 }
 
 class RouteCaptureResult {
-  const RouteCaptureResult(this.status, [this.keyframe]);
+  const RouteCaptureResult(this.status, [this.keyframe, this.sharedFrameProbe]);
   final RouteCaptureStatus status;
   final RouteKeyframe? keyframe;
+
+  /// Debug-only engineering measurements, never navigation evidence.
+  final Map<String, Object?>? sharedFrameProbe;
 }
 
 class _RouteSession {
@@ -171,7 +174,10 @@ class RouteObservationSource {
     }
   }
 
-  Future<RouteCaptureResult> capture() async {
+  /// Opt-in same-buffer preprocessing diagnostic. Do not enable during
+  /// real walking guidance: it adds work to the keyframe capture budget.
+  Future<RouteCaptureResult> capture({bool probeSharedFrame = false}) async {
+    final wantsProbe = kDebugMode && probeSharedFrame;
     final current = _current;
     if (current == null) {
       return const RouteCaptureResult(RouteCaptureStatus.paused);
@@ -186,7 +192,10 @@ class RouteObservationSource {
     unawaited(() async {
       RouteCaptureResult result;
       try {
-        final value = await _invoke('captureKeyframe', current.args(id));
+        final value = await _invoke('captureKeyframe', {
+          ...current.args(id),
+          if (wantsProbe) 'probeSharedFrame': true,
+        });
         if (pending.isCompleted) return;
         final status = RouteCaptureStatus.parse(value['status']);
         if (status != RouteCaptureStatus.captured) {
@@ -236,6 +245,7 @@ class RouteObservationSource {
             result = RouteCaptureResult(
               status,
               RouteKeyframe(Uint8List.fromList(bytes), width, height, header),
+              wantsProbe ? _checkedProbe(value['sharedFrameProbe'], header) : null,
             );
           }
         }
@@ -249,6 +259,55 @@ class RouteObservationSource {
       if (!pending.isCompleted) pending.complete(result);
     }());
     return pending.future;
+  }
+
+  // Diagnostics are optional and cannot promote a frame's validity. Discard
+  // malformed or mismatched metadata independently of the verified keyframe.
+  Map<String, Object?>? _checkedProbe(
+    Object? raw,
+    Map<String, Object?> header,
+  ) {
+    if (raw is! Map) return null;
+    for (final field in [
+      'requestId',
+      'sequence',
+      'clockEpoch',
+      'rotationDegrees',
+    ]) {
+      if (raw[field] != header[field]) return null;
+    }
+    final status = raw['status'];
+    final elapsed = raw['elapsedMs'];
+    if (raw['inputSize'] != 640 ||
+        elapsed is! num ||
+        !elapsed.isFinite ||
+        elapsed < 0 ||
+        (status != 'prepared' && status != 'preprocess_failed')) {
+      return null;
+    }
+    if (status == 'prepared' &&
+        (raw['valueCount'] != 640 * 640 * 3 ||
+            raw['uprightWidth'] != header['uprightWidth'] ||
+            raw['uprightHeight'] != header['uprightHeight'])) {
+      return null;
+    }
+    return Map<String, Object?>.unmodifiable({
+      for (final field in [
+        'requestId',
+        'sequence',
+        'clockEpoch',
+        'rotationDegrees',
+        'status',
+        'inputSize',
+        'elapsedMs',
+        if (status == 'prepared') ...[
+          'valueCount',
+          'uprightWidth',
+          'uprightHeight',
+        ],
+      ])
+        field: raw[field],
+    });
   }
 
   bool _validHeader(
