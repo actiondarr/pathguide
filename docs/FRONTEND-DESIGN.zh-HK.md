@@ -419,6 +419,8 @@ S0–S7 是長期功能領域及驗收索引，不是舊階段的強制執行順
 
 ## 維護與追溯
 
+2026-12-16（獨立審查分支，U2.2b／U2.3 工程試作，未合併）新增 Debug-only 室內相機模型載入與單次最新影格推論入口；使用既有 TFLiteModelRunner、IOSRecognitionInference、bundled manifest 與校驗快取，不啟動 VisionPlugin 相機。原生獨立單工低優先 worker，單執行緒模型、最短 1.5 秒請求間距、同一影格不重複、已有 JPEG 工作時不啟動辨識、停止租約須等 worker 排空。回覆重新核對租約、方向、時效與識別；Flutter 不更新定位、拒絕過期、錯配及不合法類別。尚無正常導航或開發 UI 呼叫，未執行真模型、編譯或真機效能驗證；CPU 競爭、模型載入及停止延遲仍需量測，1.5 秒不是通過的效能門檻。不得用於實際出行。
+
 2026-12-16（獨立審查分支，U2.2a 共用推論核心，未合併）從 iOS VisionPlugin 抽出 IOSRecognitionInference，重用現有 NV12 前處理、TFLite invoke 介面、輸出長度檢查、YOLO 解碼及 NMS，保留原辨識的門檻、回報取相、診斷及相機租約邏輯。新增注入式推論回歸案例，覆蓋旋轉、輸入及輸出長度；尚未執行原生測試。此提交不使室內導航取得辨識結果；後續仍需驗證室內模型載入、排程、時效及讀屏。
 
 2026-12-16（獨立審查分支，U2.1 同幀工程試作，未合併）核對 RouteCameraPlugin 已有單一 RouteFrameMailbox 及與 VisionPlugin 共用的 CameraCoordinator 租約，但兩者各自擁有 AVCaptureSession。新增 Debug-only、預設關閉的 captureKeyframe 工程參數 probeSharedFrame；沿用同一 RouteCameraFrame 產生 JPEG 並呼叫現有 IOSFramePreprocessor（現行 640 輸入），只回傳請求／影格識別、旋轉、尺寸、前處理時間和狀態，不回傳張量、辨識結果或新增影像上傳。沿用原有單工 imageQueue、取消、停止等待、時效及租約檢查；Dart 僅在 Debug 明確請求時接受與有效影格相符的診斷資料，錯配不改變路網證據。未接入實際行走或錄路 UI，不得於真實導航中啟用此診斷；未執行 TFLite 推論、未共用即時推論管線、未改語音及定位。新增原生及 Dart 回歸案例（未執行），實機 NV12、方向、前處理耗時及後續模型推論仍待驗。CF1 不以本試作為前置。

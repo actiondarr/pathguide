@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'route_token.dart';
+import '../vision/detection.dart';
+import '../vision/model_manifest.dart';
+import '../vision/model_cache.dart';
+import '../vision/platform_vision.dart' show defaultModelAssetKey, defaultModelManifestKey;
 
 enum RouteCaptureStatus {
   idle,
@@ -71,6 +75,22 @@ class RouteCaptureResult {
   final Map<String, Object?>? sharedFrameProbe;
 }
 
+/// A separately sampled, diagnostic-only detector result. Not a position
+/// estimate and never proof that an area is clear.
+class SharedRouteRecognitionFrame {
+  SharedRouteRecognitionFrame({
+    required this.sequence,
+    required this.clockEpoch,
+    required this.age,
+    required this.detections,
+  });
+
+  final int sequence;
+  final String clockEpoch;
+  final Duration age;
+  final List<Detection> detections;
+}
+
 class _RouteSession {
   _RouteSession(this.id, this.generation, this.routeId, this.routeVersion);
   final String id, routeId;
@@ -109,6 +129,11 @@ class RouteObservationSource {
   int _generation = 0, _request = 0;
   int _lastSequence = 0;
   String? _clockEpoch;
+  _RouteSession? _recognitionSession;
+  Set<int> _recognitionIds = const {};
+  int _lastRecognitionSequence = 0;
+  String? _recognitionClockEpoch;
+  bool _recognitionBusy = false;
   _RouteSession? _current;
   _RouteSession? _unconfirmedStop;
   Future<RouteCaptureStatus>? _stopping;
@@ -150,6 +175,10 @@ class RouteObservationSource {
     _current = current;
     _lastSequence = 0;
     _clockEpoch = null;
+    _recognitionSession = null;
+    _recognitionIds = const {};
+    _lastRecognitionSequence = 0;
+    _recognitionClockEpoch = null;
     try {
       final value = await _invoke('start', {
         ...current.args(current.startRequest),
@@ -171,6 +200,120 @@ class RouteObservationSource {
       return RouteCaptureStatus.unsupported;
     } catch (_) {
       return RouteCaptureStatus.failed;
+    }
+  }
+
+  /// Engineering-only, explicitly requested. Model identity is checked using
+  /// the same private cache and manifest as normal recognition. No preview
+  /// start or model-load call is made on VisionPlugin.
+  Future<bool> prepareSharedRecognition() async {
+    final current = _current;
+    if (!kDebugMode || !supported || current == null || _recognitionBusy) {
+      return false;
+    }
+    if (_recognitionSession == current) return true;
+    _recognitionBusy = true;
+    try {
+      final parsed = parseModelManifest(
+        await rootBundle.loadString(defaultModelManifestKey),
+      );
+      final manifest = parsed.manifest;
+      if (!parsed.ok || manifest == null || manifest.modelClassIds.isEmpty) {
+        return false;
+      }
+      final directory = await const MethodChannel('hk.pathguide/vision')
+          .invokeMethod<String>('modelDir');
+      if (directory == null || directory.isEmpty || _current != current) {
+        return false;
+      }
+      final modelPath = await prepareVisionModel(
+        directory: directory,
+        assetKey: defaultModelAssetKey,
+        manifest: manifest,
+        bundle: rootBundle,
+      );
+      if (_current != current) return false;
+      final request = '${current.id}-recognition-prepare-${++_request}';
+      final value = await _invoke('prepareSharedRecognition', {
+        ...current.args(request),
+        'modelPath': modelPath,
+        'modelSha256': manifest.sha256!,
+        'inputSize': manifest.inputSize,
+        'classIds': manifest.modelClassIds,
+      });
+      if (_current != current ||
+          !current.matches(value) ||
+          value['status'] != 'ready' ||
+          value['requestId'] != request ||
+          value['inputSize'] != manifest.inputSize ||
+          !listEquals(value['classIds'] as List?, manifest.modelClassIds)) {
+        return false;
+      }
+      _recognitionSession = current;
+      _recognitionIds = manifest.modelClassIds.toSet();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _recognitionBusy = false;
+    }
+  }
+
+  /// One outstanding request, no JPEG or position state mutation. Stale,
+  /// mismatched and malformed detections are not exposed to the caller.
+  Future<SharedRouteRecognitionFrame?> recognizeSharedFrame({
+    required double threshold,
+  }) async {
+    final current = _current;
+    if (!kDebugMode || current == null ||
+        _recognitionSession != current || _recognitionBusy ||
+        !threshold.isFinite || threshold < 0 || threshold > 1) {
+      return null;
+    }
+    _recognitionBusy = true;
+    final request = '${current.id}-recognition-${++_request}';
+    final elapsed = Stopwatch()..start();
+    try {
+      final value = await _invoke('recognizeSharedFrame', {
+        ...current.args(request),
+        'threshold': threshold,
+      });
+      if (_current != current || _recognitionSession != current ||
+          !current.matches(value) || value['status'] != 'recognized') return null;
+      final header = Map<String, Object?>.from(value['header'] as Map);
+      if (!_validHeader(header, current, request)) return null;
+      final sequence = header['sequence'] as int;
+      final epoch = header['clockEpoch'] as String;
+      final ageMs = (header['ageMs'] as num).toDouble() + elapsed.elapsedMilliseconds;
+      if (ageMs > 1000 || sequence <= _lastRecognitionSequence ||
+          (_recognitionClockEpoch != null && _recognitionClockEpoch != epoch)) {
+        return null;
+      }
+      final raw = value['detections'];
+      if (raw is! List || raw.length > 100) return null;
+      final detections = <Detection>[];
+      for (final item in raw) {
+        final detection = Detection.fromMap(item);
+        if (detection == null || !_recognitionIds.contains(detection.id) ||
+            !detection.score.isFinite || detection.score < threshold ||
+            detection.score > 1 || detection.isDegenerate ||
+            ![detection.cx, detection.cy, detection.w, detection.h]
+                .every((v) => v.isFinite && v >= 0 && v <= 1)) {
+          return null;
+        }
+        detections.add(detection);
+      }
+      _lastRecognitionSequence = sequence;
+      _recognitionClockEpoch = epoch;
+      return SharedRouteRecognitionFrame(
+        sequence: sequence, clockEpoch: epoch,
+        age: Duration(microseconds: (ageMs * 1000).ceil()),
+        detections: List.unmodifiable(detections),
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      _recognitionBusy = false;
     }
   }
 
@@ -400,6 +543,8 @@ class RouteObservationSource {
   Future<RouteCaptureStatus> stop() async {
     final current = _current ?? _unconfirmedStop;
     _current = null;
+    _recognitionSession = null;
+    _recognitionIds = const {};
     _cancelLocal();
     if (_stopping != null) return _stopping!;
     if (current == null || !supported) {

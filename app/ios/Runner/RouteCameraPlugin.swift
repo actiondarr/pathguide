@@ -323,6 +323,16 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let sessionQueue = DispatchQueue(label: "hk.pathguide.route-camera.session")
   private let imageQueue = DispatchQueue(label: "hk.pathguide.route-camera.jpeg", qos: .userInitiated)
   private let mailbox = RouteFrameMailbox()
+  #if DEBUG
+  // Engineering-only worker, separate from the localisation/JPEG queue.
+  // One work item at a time; no frame backlog or second camera session.
+  private let recognitionQueue = DispatchQueue(label: "hk.pathguide.route-camera.recognition", qos: .utility)
+  private var recognitionModel: RouteSharedDetector? // worker queue only
+  private var recognitionReadyEpoch: UUID? // main queue only
+  private var recognitionBusy = false
+  private var lastRecognitionStart: TimeInterval?
+  private var lastRecognitionSequence: Int64 = 0
+  #endif
   private var access: CameraLeaseClient?
   private var context: RouteCaptureContext?
   private var state = "stopped"
@@ -417,6 +427,12 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     guard let context, args["session"] as? String == context.session,
       args["generation"] as? Int == context.generation else { result(failure("stale_request")); return }
     switch call.method {
+    #if DEBUG
+    case "prepareSharedRecognition":
+      prepareSharedRecognition(args, context: context, result: result)
+    case "recognizeSharedFrame":
+      recognizeSharedFrame(args, context: context, result: result)
+    #endif
     case "status": result(failure(state))
     case "stop":
       let response = failure("stopped")
@@ -489,6 +505,11 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     // Commit the new identity before exposing cancellation/event callbacks.
     // Either callback may synchronously start a newer generation.
     context = next; access = client; mailbox.invalidate(); state = "starting"
+    #if DEBUG
+    recognitionReadyEpoch = nil
+    lastRecognitionStart = nil
+    lastRecognitionSequence = 0
+    #endif
     previous?.cancel()
     previousCapture?.reply.finish(cancelledCapture)
     guard context?.epoch == next.epoch else { client.cancel(); return }
@@ -499,7 +520,16 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       self.preview?.captureLayer.session = nil
       self.sessionQueue.async {
         self.driver.stop()
-        self.imageQueue.async { DispatchQueue.main.async { acknowledge(true) } }
+        self.imageQueue.async {
+          #if DEBUG
+          self.recognitionQueue.async {
+            self.recognitionModel = nil
+            DispatchQueue.main.async { acknowledge(true) }
+          }
+          #else
+          DispatchQueue.main.async { acknowledge(true) }
+          #endif
+        }
       }
     }) { [weak self] granted in
       guard let self, granted, client.isCurrent else { return }
@@ -555,6 +585,9 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     walking?.stop()
     walking = nil
     mailbox.invalidate(); state = interim; cancelPending()
+    #if DEBUG
+    recognitionReadyEpoch = nil
+    #endif
     if context?.epoch == epoch { publish(interim) }
     let finished: (Bool) -> Void = { confirmed in
       if self.context?.epoch == epoch { self.publish(confirmed ? status : "stop_unconfirmed") }
@@ -566,6 +599,101 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let old = pending; pending = nil
     old?.reply.finish(failure("cancelled"))
   }
+  #if DEBUG
+  private func canUseRecognition(_ context: RouteCaptureContext) -> Bool {
+    access?.isCurrent == true && self.context?.epoch == context.epoch &&
+      state == "running" && isActive()
+  }
+
+  private func prepareSharedRecognition(_ args: [String: Any],
+    context: RouteCaptureContext, result: @escaping FlutterResult) {
+    guard canUseRecognition(context) else { result(failure("paused")); return }
+    guard !recognitionBusy, encodingToken == nil else { result(failure("busy")); return }
+    guard let request = args["requestId"] as? String, !request.isEmpty,
+      let path = args["modelPath"] as? String,
+      let digest = args["modelSha256"] as? String,
+      let ids = (args["classIds"] as? [NSNumber])?.map(\.intValue),
+      let input = args["inputSize"] as? Int,
+      !ids.isEmpty, Set(ids).count == ids.count, ids.allSatisfy({ $0 >= 0 }),
+      input > 0, input <= 1024, digest.count == 64 else {
+      result(failure("bad_args")); return
+    }
+    recognitionBusy = true
+    recognitionReadyEpoch = nil
+    recognitionQueue.async {
+      let loaded = Result {
+        try RouteSharedDetector(path: path, sha256: digest, ids: ids, input: input)
+      }
+      if case .success(let model) = loaded { self.recognitionModel = model }
+      else { self.recognitionModel = nil }
+      DispatchQueue.main.async {
+        self.recognitionBusy = false
+        guard self.canUseRecognition(context) else {
+          result(self.failure("paused")); return
+        }
+        switch loaded {
+        case .success:
+          self.recognitionReadyEpoch = context.epoch
+          self.lastRecognitionStart = nil
+          self.lastRecognitionSequence = 0
+          var response = self.failure("ready")
+          response["requestId"] = request
+          response["inputSize"] = input
+          response["classIds"] = ids
+          result(response)
+        case .failure:
+          result(self.failure("model_failed"))
+        }
+      }
+    }
+  }
+
+  private func recognizeSharedFrame(_ args: [String: Any],
+    context: RouteCaptureContext, result: @escaping FlutterResult) {
+    guard canUseRecognition(context) else { result(failure("paused")); return }
+    guard recognitionReadyEpoch == context.epoch else { result(failure("model_failed")); return }
+    guard !recognitionBusy, encodingToken == nil else { result(failure("busy")); return }
+    guard let request = args["requestId"] as? String, !request.isEmpty,
+      let threshold = args["threshold"] as? Double, threshold.isFinite,
+      threshold >= 0, threshold <= 1 else { result(failure("bad_args")); return }
+    let started = ProcessInfo.processInfo.systemUptime
+    if let last = lastRecognitionStart, started - last < 1.5 {
+      result(failure("busy")); return
+    }
+    guard let frame = mailbox.snapshot(epoch: context.epoch),
+      frame.sequence > lastRecognitionSequence else { result(failure("no_frame")); return }
+    let header = frame.header(requestID: request, now: now())
+    guard valid(header) else { result(failure(validity(header))); return }
+    recognitionBusy = true
+    lastRecognitionStart = started
+    lastRecognitionSequence = frame.sequence
+    recognitionQueue.async {
+      let inference = Result { () throws -> IOSRecognitionInference in
+        guard let model = self.recognitionModel else { throw RouteCameraError.unavailable }
+        return try model.recognize(frame, threshold: Float32(threshold))
+      }
+      DispatchQueue.main.async {
+        self.recognitionBusy = false
+        guard self.canUseRecognition(context),
+          self.recognitionReadyEpoch == context.epoch,
+          self.mailbox.snapshot(epoch: context.epoch)?.rotation == frame.rotation else {
+          result(self.failure("paused")); return
+        }
+        let header = frame.header(requestID: request, now: self.now())
+        guard self.valid(header) else { result(self.failure(self.validity(header))); return }
+        guard case .success(let output) = inference else {
+          result(self.failure("inference_failed")); return
+        }
+        var response = self.failure("recognized")
+        response["header"] = header
+        response["detections"] = output.candidates.map(\.dictionary)
+        response["inferenceMs"] = output.inferenceMs
+        result(response)
+      }
+    }
+  }
+  #endif
+
   // Explicit engineering probe only. Normal route capture performs no model
   // preprocessing, and this path cannot publish detections or navigation cues.
   #if DEBUG
@@ -645,6 +773,48 @@ final class RouteCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 }
+
+#if DEBUG
+/// Uses the existing detector implementation without taking camera ownership.
+/// Only the verified private bundled-model cache is accepted.
+private final class RouteSharedDetector {
+  private let runner: TFLiteModelRunner
+  private let input: Int
+  private let ids: [Int]
+  private let anchors: Int
+  private let transposed: Bool
+
+  init(path: String, sha256 digest: String, ids: [Int], input: Int) throws {
+    let root = try FileManager.default.url(for: .applicationSupportDirectory,
+      in: .userDomainMask, appropriateFor: nil, create: false)
+    let expected = root.appendingPathComponent("PathGuideModels", isDirectory: true)
+      .appendingPathComponent("detector.tflite").resolvingSymlinksInPath()
+    let supplied = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    guard supplied == expected else { throw RouteCameraError.unavailable }
+    let data = try Data(contentsOf: supplied, options: .mappedIfSafe)
+    guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
+      throw RouteCameraError.unavailable
+    }
+    let model = try TFLiteModelRunner(modelPath: supplied.path, threadCount: 1)
+    let layout = try IOSModelInputLayout(shape: model.inputShape)
+    let shape = model.outputShape
+    guard layout.side == input, shape.count == 3, shape[0] == 1,
+      min(shape[1], shape[2]) == ids.count + 4,
+      max(shape[1], shape[2]) > 0 else { throw RouteCameraError.unavailable }
+    runner = model
+    self.input = input
+    self.ids = ids
+    anchors = max(shape[1], shape[2])
+    transposed = shape[1] > shape[2]
+  }
+
+  func recognize(_ frame: RouteCameraFrame, threshold: Float32) throws -> IOSRecognitionInference {
+    try IOSRecognitionInference.run(pixelBuffer: frame.pixels, rotationDegrees: frame.rotation,
+      inputSize: input, anchors: anchors, classes: ids.count, transposed: transposed,
+      classIds: ids, threshold: threshold, invoke: { try self.runner.invoke(input: $0) })
+  }
+}
+#endif
 
 final class RouteCameraPreviewView: UIView {
   override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
