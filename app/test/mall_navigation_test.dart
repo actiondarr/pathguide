@@ -66,6 +66,56 @@ class Replay {
 }
 
 void main() {
+  test('frame rejection diagnostics preserve the gate and reset on acceptance', () {
+    final f = MallFork();
+    final nav = Replay(f).navigation;
+    const now = Duration(seconds: 10);
+    void observe(int sequence, Duration capturedAt) {
+      nav.observe(
+        MallObservation(
+          sequence: sequence,
+          capturedAt: capturedAt,
+          distances: const {},
+        ),
+        now: now,
+      );
+    }
+
+    observe(1, const Duration(seconds: -1));
+    expect(nav.lastFrameRejection, MallFrameRejection.negativeCaptureTime);
+    observe(1, const Duration(seconds: 11));
+    expect(nav.lastFrameRejection, MallFrameRejection.futureCaptureTime);
+    observe(1, const Duration(seconds: 7));
+    expect(nav.lastFrameRejection, MallFrameRejection.expiredFrame);
+    observe(1, const Duration(seconds: 8));
+    expect(nav.lastFrameRejection, isNull);
+    expect(nav.lastConfirmed, isNull);
+    observe(1, now);
+    expect(nav.lastFrameRejection, MallFrameRejection.nonIncreasingSequence);
+    observe(2, const Duration(seconds: 8));
+    expect(nav.lastFrameRejection, MallFrameRejection.nonIncreasingCaptureTime);
+    observe(2, now);
+    expect(nav.lastFrameRejection, isNull);
+    nav.seekPosition(now: now);
+    observe(3, now);
+    expect(nav.lastFrameRejection, MallFrameRejection.beforeEvidenceCutoff);
+    nav.cameraPaused();
+    observe(3, now);
+    expect(nav.lastFrameRejection, MallFrameRejection.cameraPaused);
+    nav.end();
+    observe(3, now);
+    expect(nav.lastFrameRejection, MallFrameRejection.ended);
+    expect(nav.cue.kind, MallCueKind.ended);
+    expect(nav.cue.direction, isNull);
+    expect(nav.frameRejections, {
+      for (final reason in MallFrameRejection.values) reason: 1,
+    });
+    expect(
+      () => nav.frameRejections[MallFrameRejection.ended] = 10,
+      throwsUnsupportedError,
+    );
+  });
+
   test(
     'retry after a fork times out without repeating the old turn and recovers',
     () {

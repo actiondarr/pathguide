@@ -19,6 +19,19 @@ enum MallCueKind {
   ended,
 }
 
+/// Why a camera observation was rejected before localization. These values
+/// contain no image, OCR text, route identifiers or user coordinates.
+enum MallFrameRejection {
+  ended,
+  cameraPaused,
+  nonIncreasingSequence,
+  negativeCaptureTime,
+  futureCaptureTime,
+  beforeEvidenceCutoff,
+  expiredFrame,
+  nonIncreasingCaptureTime,
+}
+
 typedef MallCue = ({
   MallCueKind kind,
   String? landmark,
@@ -118,6 +131,18 @@ class MallNavigation {
   late MallCue _cue;
   MallCue get cue => _cue;
 
+  MallFrameRejection? _lastFrameRejection;
+  final _frameRejections = <MallFrameRejection, int>{};
+
+  /// Rejection of the most recent observation, or null if it passed the
+  /// frame gate (passing the gate does not establish a position).
+  MallFrameRejection? get lastFrameRejection => _lastFrameRejection;
+
+  /// Session-only, read-only snapshot for diagnostics; never persists images
+  /// or location data. Counts include one reason per rejected observation.
+  Map<MallFrameRejection, int> get frameRejections =>
+      Map.unmodifiable(_frameRejections);
+
   MallNode? get lastConfirmed =>
       _incomingId == null ? null : _map.anchorNode(_incomingId!);
   List<MallSegment>? get plan =>
@@ -168,15 +193,10 @@ class MallNavigation {
 
   void observe(MallObservation frame, {required Duration now}) {
     tick(now);
-    final lastFrame = _lastFrameAt;
-    if (_ended ||
-        cue.kind == MallCueKind.cameraPaused ||
-        frame.sequence <= _lastSequence ||
-        frame.capturedAt.isNegative ||
-        frame.capturedAt > now ||
-        (_evidenceAfter != null && frame.capturedAt <= _evidenceAfter!) ||
-        now - frame.capturedAt > maximumFrameAge ||
-        (lastFrame != null && frame.capturedAt <= lastFrame)) {
+    final rejection = _frameRejection(frame, now);
+    _lastFrameRejection = rejection;
+    if (rejection != null) {
+      _frameRejections.update(rejection, (count) => count + 1, ifAbsent: () => 1);
       return;
     }
     _lastSequence = frame.sequence;
@@ -275,6 +295,31 @@ class MallNavigation {
     } else {
       _seeEnd(edge, frame);
     }
+  }
+
+  MallFrameRejection? _frameRejection(MallObservation frame, Duration now) {
+    final lastFrame = _lastFrameAt;
+    if (_ended) return MallFrameRejection.ended;
+    if (cue.kind == MallCueKind.cameraPaused) {
+      return MallFrameRejection.cameraPaused;
+    }
+    if (frame.sequence <= _lastSequence) {
+      return MallFrameRejection.nonIncreasingSequence;
+    }
+    if (frame.capturedAt.isNegative) {
+      return MallFrameRejection.negativeCaptureTime;
+    }
+    if (frame.capturedAt > now) return MallFrameRejection.futureCaptureTime;
+    if (_evidenceAfter != null && frame.capturedAt <= _evidenceAfter!) {
+      return MallFrameRejection.beforeEvidenceCutoff;
+    }
+    if (now - frame.capturedAt > maximumFrameAge) {
+      return MallFrameRejection.expiredFrame;
+    }
+    if (lastFrame != null && frame.capturedAt <= lastFrame) {
+      return MallFrameRejection.nonIncreasingCaptureTime;
+    }
+    return null;
   }
 
   bool _eligible(MallSegment edge, String anchor) => _requiresAnchor

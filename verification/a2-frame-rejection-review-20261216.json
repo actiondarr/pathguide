@@ -1,0 +1,19 @@
+{
+  "scope": "A2 candidate: frame-gate diagnostics only",
+  "base": "0453d547d5f0d85d62c6a550bda105b329089122",
+  "branch": "review/a0-a2-a8-controller-20261216",
+  "checks": {
+    "originalGatePredicatesPreserved": "source inspection; same order and predicates",
+    "regressionTest": "added; not executed",
+    "flutter": "unavailable in current runtime",
+    "dart": "unavailable in current runtime",
+    "xcode": "unavailable in current runtime",
+    "physicalDevice": "not executed"
+  },
+  "limitations": [
+    "Not a localization algorithm change",
+    "Not B1 completion",
+    "No persistent logs or UI integration",
+    "Reconcile with existing B1 candidate and newer U1 branch before integration"
+  ]
+}
