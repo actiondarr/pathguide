@@ -623,38 +623,17 @@ final class VisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
     defer { busy = false }
 
     do {
-      let prepared = try IOSFramePreprocessor.prepare(
-        pixelBuffer: pixelBuffer,
-        inputSize: inputSize,
-        rotationDegrees: 90
-      )
-      inputStats = prepared.stats
-      let start = CFAbsoluteTimeGetCurrent()
-      let values = try interpreter.invoke(input: prepared.values)
-      let inferenceMs = (CFAbsoluteTimeGetCurrent() - start) * 1_000
-      guard values.count == anchorCount * channels else {
-        throw VisionError.outputSize(expected: anchorCount * channels, actual: values.count)
-      }
-      let decoded = IOSYoloDecoder.decode(
-        values: values,
-        anchors: anchorCount,
-        classes: modelClassCount,
-        transposed: transposed,
+      let frame = try IOSRecognitionInference.run(
+        pixelBuffer: pixelBuffer, rotationDegrees: 90,
+        inputSize: inputSize, anchors: anchorCount, classes: modelClassCount,
+        transposed: transposed, classIds: classIds,
         threshold: pendingPhoto == nil ? threshold : min(threshold, 0.20),
-        inputSize: inputSize,
-        sourceWidth: prepared.uprightWidth,
-        sourceHeight: prepared.uprightHeight,
-        scaledWidth: prepared.scaledWidth,
-        scaledHeight: prepared.scaledHeight,
-        padX: prepared.padX,
-        padY: prepared.padY,
-        classIds: classIds
+        invoke: { try interpreter.invoke(input: $0) }
       )
-      let candidates = IOSYoloDecoder.nonMaximumSuppression(
-        decoded.detections,
-        iouThreshold: 0.45,
-        maximum: 100
-      )
+      let prepared = frame.prepared, values = frame.values
+      let inferenceMs = frame.inferenceMs, decoded = frame.decoded
+      let candidates = frame.candidates
+      inputStats = prepared.stats
 
       let detections = candidates.filter { $0.score >= threshold }
       if let pending = pendingPhoto {
@@ -973,6 +952,48 @@ enum IOSFramePreprocessor {
   }
 
   private static func clamp01(_ value: Float32) -> Float32 { min(1, max(0, value)) }
+}
+
+// MARK: Camera-independent detector inference
+
+/// Performs the same preprocessing, invocation and postprocessing for any
+/// retained NV12 frame. No camera acquisition, event sink or speech ownership.
+struct IOSRecognitionInference {
+  let prepared: IOSPreparedFrame
+  let values: [Float32]
+  let inferenceMs: Double
+  let decoded: IOSDecodeResult
+  let candidates: [IOSDetection]
+
+  static func run(pixelBuffer: CVPixelBuffer, rotationDegrees: Int,
+    inputSize: Int, anchors: Int, classes: Int, transposed: Bool,
+    classIds: [Int], threshold: Float32,
+    invoke: ([Float32]) throws -> [Float32]) throws -> IOSRecognitionInference {
+    guard anchors > 0, classes > 0, classes <= Int.max - 4,
+      anchors <= Int.max / (classes + 4) else {
+      throw VisionError.badOutputShape([1, classes, anchors])
+    }
+    let prepared = try IOSFramePreprocessor.prepare(pixelBuffer: pixelBuffer,
+      inputSize: inputSize, rotationDegrees: rotationDegrees)
+    let start = CFAbsoluteTimeGetCurrent()
+    let values = try invoke(prepared.values)
+    let inferenceMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+    let expected = anchors * (classes + 4)
+    guard values.count == expected else {
+      throw VisionError.outputSize(expected: expected, actual: values.count)
+    }
+    let decoded = IOSYoloDecoder.decode(
+      values: values, anchors: anchors, classes: classes, transposed: transposed,
+      threshold: threshold, inputSize: inputSize,
+      sourceWidth: prepared.uprightWidth, sourceHeight: prepared.uprightHeight,
+      scaledWidth: prepared.scaledWidth, scaledHeight: prepared.scaledHeight,
+      padX: prepared.padX, padY: prepared.padY, classIds: classIds
+    )
+    let candidates = IOSYoloDecoder.nonMaximumSuppression(
+      decoded.detections, iouThreshold: 0.45, maximum: 100)
+    return IOSRecognitionInference(prepared: prepared, values: values,
+      inferenceMs: inferenceMs, decoded: decoded, candidates: candidates)
+  }
 }
 
 // MARK: YOLO decode and NMS

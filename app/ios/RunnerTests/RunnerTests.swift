@@ -1398,6 +1398,28 @@ class RunnerTests: XCTestCase {
     }
   }
 
+  func testSharedRecognitionInferenceUsesSuppliedFrameAndRejectsWrongOutput() throws {
+    let pixels = try gradientBuffer(width: 8, height: 6, fullRange: true)
+    let expected = try IOSFramePreprocessor.prepare(pixelBuffer: pixels,
+      inputSize: 8, rotationDegrees: 270)
+    var calls = 0
+    let frame = try IOSRecognitionInference.run(pixelBuffer: pixels,
+      rotationDegrees: 270, inputSize: 8, anchors: 1, classes: 1,
+      transposed: false, classIds: [7], threshold: 0.5) { input in
+        calls += 1
+        XCTAssertEqual(input, expected.values)
+        return [4, 4, 2, 2, 0.95]
+      }
+    XCTAssertEqual(calls, 1)
+    XCTAssertEqual(frame.prepared.uprightWidth, 6)
+    XCTAssertEqual(frame.prepared.uprightHeight, 8)
+    XCTAssertEqual(frame.candidates.first?.id, 7)
+    XCTAssertEqual(frame.candidates.count, 1)
+    XCTAssertThrowsError(try IOSRecognitionInference.run(pixelBuffer: pixels,
+      rotationDegrees: 270, inputSize: 8, anchors: 1, classes: 1,
+      transposed: false, classIds: [7], threshold: 0.5) { _ in [0] })
+  }
+
   func testLetterboxRoundsDimensionsAndRejectsUnsupportedRotation() throws {
     let buffer = try gradientBuffer(width: 10, height: 8, fullRange: true)
     let prepared = try IOSFramePreprocessor.prepare(pixelBuffer: buffer, inputSize: 6, rotationDegrees: 0)
