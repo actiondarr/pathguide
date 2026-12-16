@@ -19,6 +19,7 @@ class MallStationarySceneTrial extends ChangeNotifier {
   bool active = false, busy = false, attempted = false, failed = false;
   bool _disposed = false;
   int _epoch = 0;
+  int get generation => _epoch;
   String? description;
 
   bool _current(int epoch) =>
@@ -54,8 +55,8 @@ class MallStationarySceneTrial extends ChangeNotifier {
       }
       final text = await describe(photo, () => _current(epoch));
       if (_current(epoch)) {
-        description = text;
         failed = text == null || text.trim().isEmpty;
+        description = failed ? null : text;
       }
     } catch (_) {
       if (_current(epoch)) failed = true;

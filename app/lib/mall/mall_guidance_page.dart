@@ -138,6 +138,7 @@ class _MallGuidancePageState extends State<MallGuidancePage>
       await _trialVoice.speakNavigation(
         message,
         isCurrent: () => mounted && !_helpOpen && !_ending &&
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
             epoch == _trialSpeechEpoch && (isCurrent?.call() ?? true),
       );
     } catch (_) {}
@@ -221,11 +222,13 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   Future<void> _readSceneTrial() async {
     final text = _sceneTrial.description;
+    final generation = _sceneTrial.generation;
     if (text == null || !_sceneTrial.active || !_trialAvailable) return;
     try {
       await _trialVoice.speakScene(
         '${t('拍攝時相片描述，唔係目前環境或導航指示。', 'Description of the captured photo, not current surroundings or directions.')} $text',
         isCurrent: () => _trialAvailable && _sceneTrial.active &&
+            _sceneTrial.generation == generation &&
             _sceneTrial.description == text,
         onEvent: (_) {},
       );
@@ -374,9 +377,15 @@ class _MallGuidancePageState extends State<MallGuidancePage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_trialBuild && state != AppLifecycleState.resumed) {
+      final hadScene = _sceneTrial.active;
       if (_environmentTrial.requested) _environmentTrial.disable();
       _closeSceneTrial(resume: false);
       unawaited(stopSpeech());
+      // Inactive alone does not necessarily release MallCamera. Do not leave
+      // the scene's paused localisation state with a still-running camera.
+      if (hadScene && _camera.running) {
+        unawaited(_camera.stop(reason: RouteCaptureStatus.paused));
+      }
     }
     if (state == AppLifecycleState.resumed &&
         mounted &&
@@ -403,7 +412,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
 
   Future<void> _poll() async {
     if (!mounted || !_camera.running || _ending ||
-        (_trialBuild && _sceneTrial.active)) return;
+        (_trialBuild && (_sceneTrial.active ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed))) return;
     if (_walkingWarning == null) {
       _navigation.tick(_camera.now);
       _refresh();
@@ -419,7 +429,8 @@ class _MallGuidancePageState extends State<MallGuidancePage>
         hasSigns: _navigation.hasSigns,
       );
       if (!mounted || _ending || !_camera.running || result == null ||
-          (_trialBuild && _sceneTrial.active)) return;
+          (_trialBuild && (_sceneTrial.active ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed))) return;
       final previousWarning = _walkingWarning;
       final status = switch (result.walkingStatus) {
         'available' || 'pending' || 'denied' => result.walkingStatus,
@@ -954,7 +965,8 @@ class _MallTrialEnvironmentOutput implements CoordinatedSpeaker {
     return page._trialVoice.channel(SpeechChannel.environment).trySpeak(
       appText(text, page.settings.language),
       isCurrent: () => isCurrent() && page._autoTrialObjects &&
-          page.settings.objectSpeech && page._environmentCurrent(frame),
+          page.settings.objectSpeech && page._environmentCurrent(frame) &&
+          !MediaQuery.accessibleNavigationOf(page.context),
     );
   }
 

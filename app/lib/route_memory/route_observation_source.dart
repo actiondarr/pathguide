@@ -222,7 +222,8 @@ class RouteObservationSource {
         return false;
       }
       final directory = await const MethodChannel('hk.pathguide/vision')
-          .invokeMethod<String>('modelDir');
+          .invokeMethod<String>('modelDir')
+          .timeout(const Duration(seconds: 8));
       if (directory == null || directory.isEmpty || _current != current) {
         return false;
       }

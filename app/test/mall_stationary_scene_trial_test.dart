@@ -63,6 +63,19 @@ void main() {
     expect(scene.busy, isFalse);
   });
 
+  test('blank response is not exposed as a description', () async {
+    final scene = MallStationarySceneTrial(
+      capture: () async => Uint8List.fromList([1]),
+      describe: (_, __) async => '  ',
+      available: () => true,
+    );
+    addTearDown(scene.dispose);
+    scene.open();
+    await scene.submitWithConsent();
+    expect(scene.failed, isTrue);
+    expect(scene.description, isNull);
+  });
+
   test('accepted result is labelled as snapshot state until closed', () async {
     var calls = 0;
     final scene = MallStationarySceneTrial(

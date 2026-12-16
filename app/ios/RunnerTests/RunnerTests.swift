@@ -541,6 +541,33 @@ class RunnerTests: XCTestCase {
   }
 
   #if DEBUG
+  func testRouteRecognitionRequiresValidModelAndCurrentCameraLease() {
+    let driver = RouteTestDriver(), coordinator = CameraCoordinator()
+    let plugin = routePlugin(driver, coordinator: coordinator)
+    startRoute(plugin)
+    XCTAssertEqual(routeQuery(plugin, method: "recognizeSharedFrame")["status"] as? String,
+      "model_failed")
+    let rejected = expectation(description: "unverified model path rejected")
+    var args = routeArgs(request: "bad-model")
+    args["modelPath"] = "/outside-private-cache/detector.tflite"
+    args["modelSha256"] = String(repeating: "0", count: 64)
+    args["classIds"] = [7]
+    args["inputSize"] = 640
+    plugin.handle(FlutterMethodCall(methodName: "prepareSharedRecognition", arguments: args)) {
+      XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "model_failed")
+      rejected.fulfill()
+    }
+    wait(for: [rejected], timeout: 5)
+    XCTAssertEqual(driver.starts, 1)
+    XCTAssertEqual(driver.stops, 0)
+    XCTAssertEqual(routeQuery(plugin, method: "recognizeSharedFrame")["status"] as? String,
+      "model_failed")
+    stopRoute(plugin)
+    XCTAssertEqual(coordinator.currentStatus, .idle)
+    XCTAssertEqual(routeQuery(plugin, method: "recognizeSharedFrame")["status"] as? String,
+      "paused")
+  }
+
   func testRouteSharedFrameProbeUsesOneCameraAndSameCaptureIdentity() throws {
     let driver = RouteTestDriver(), coordinator = CameraCoordinator()
     let pixels = try gradientBuffer(width: 8, height: 6, fullRange: true)
