@@ -778,9 +778,9 @@ void main() {
           const ValueKey('outdoor-replay-walking-actions'),
         );
         for (final label in ['重聽下一步', '暫停', '結束重行']) {
-          final button = find.descendant(
-            of: actions,
-            matching: find.widgetWithText(OutlinedButton, label),
+          final button = find.ancestor(
+            of: find.descendant(of: actions, matching: find.text(label)),
+            matching: find.byWidgetPredicate((widget) => widget is OutlinedButton),
           );
           expect(button, findsOneWidget);
           expect(t.getSize(button).height, greaterThanOrEqualTo(56));

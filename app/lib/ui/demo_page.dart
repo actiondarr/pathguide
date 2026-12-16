@@ -1180,15 +1180,6 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  TextButton(
-                    key: const ValueKey('ask-recognition'),
-                    onPressed: _recognizing ? _ask : null,
-                    child: Text(
-                      widget.settings.language == AppLanguage.english
-                          ? 'Ask'
-                          : '問一下',
-                    ),
-                  ),
                   PromptSettingsButton(settings: widget.settings),
                 ],
               ),
@@ -1361,35 +1352,73 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: walkingActionButton(
-                      key: const ValueKey('recognition-start-pause'),
-                      primary: true,
-                      onPressed: _requestedRunning
-                          ? _pauseRecognition
-                          : _startRecognition,
-                      label: AppText(
-                        _requestedRunning
-                            ? '暫停辨識'
-                            : _statusError != null
-                            ? '重新嘗試'
-                            : '繼續辨識',
-                      ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: FocusTraversalGroup(
+                child: Column(
+                  key: const ValueKey('explore-walking-actions'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: walkingActionButton(
+                            key: const ValueKey('ask-recognition'),
+                            onPressed: _canObserve ? _ask : null,
+                            label: Text(
+                              widget.settings.language == AppLanguage.english
+                                  ? 'Ask'
+                                  : '問一下',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: walkingActionButton(
+                            key: const ValueKey('repeat-surroundings'),
+                            onPressed: _canObserve
+                                ? () => unawaited(_readCurrentResult())
+                                : null,
+                            label: Text(
+                              widget.settings.language == AppLanguage.english
+                                  ? 'Hear surroundings'
+                                  : '重聽環境',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  Expanded(
-                    child: walkingActionButton(
-                      key: const ValueKey<String>('vision-settings-button'),
-                      focusNode: _settingsFocus,
-                      onPressed: _showControls,
-                      icon: Icons.tune_rounded,
-                      label: const AppText('更多操作'),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: walkingActionButton(
+                            key: const ValueKey('recognition-start-pause'),
+                            primary: true,
+                            onPressed: _requestedRunning
+                                ? _pauseRecognition
+                                : _startRecognition,
+                            label: AppText(
+                              _requestedRunning
+                                  ? '暫停辨識'
+                                  : _statusError != null
+                                  ? '重新嘗試'
+                                  : '繼續辨識',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: walkingActionButton(
+                            key: const ValueKey<String>('vision-settings-button'),
+                            focusNode: _settingsFocus,
+                            onPressed: _showControls,
+                            label: const AppText('更多操作'),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],

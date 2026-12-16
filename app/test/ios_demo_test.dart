@@ -1635,9 +1635,8 @@ void main() {
       await flushAsync(tester);
       expect(find.textContaining('垃圾桶'), findsWidgets);
       Future<void> replay(String expected) async {
-        await openControls(tester);
         speechCalls.clear();
-        await tester.tap(find.text('重播目前結果'));
+        await tester.tap(find.byKey(const ValueKey('repeat-surroundings')));
         await flushAsync(tester);
         expect(
           speechCalls.lastWhere((c) => c.method == 'speak').arguments,
@@ -1698,8 +1697,7 @@ void main() {
         hasLength(1),
       );
       speechCalls.clear();
-      await openControls(tester);
-      await tester.tap(find.text('重播目前結果'));
+      await tester.tap(find.byKey(const ValueKey('repeat-surroundings')));
       await flushAsync(tester);
       expect(
         speechCalls.where(
@@ -1763,6 +1761,14 @@ void main() {
     await tester.tap(find.text('暫停辨識'));
     await flushAsync(tester);
     expect(painter(tester).mapped, isEmpty);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey('repeat-surroundings')),
+          )
+          .onPressed,
+      isNull,
+    );
     await openControls(tester);
     expect(
       tester
@@ -1806,8 +1812,7 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     expect(speechCalls.where((c) => c.method == 'speak'), isEmpty);
     messages.clear();
-    await openControls(tester);
-    await tester.tap(find.text('重播目前結果'));
+    await tester.tap(find.byKey(const ValueKey('repeat-surroundings')));
     await flushAsync(tester);
     final announcements = messages.whereType<Map>().where(
       (m) => m['type'] == 'announce',
@@ -2055,8 +2060,15 @@ void main() {
         initialMode: SourceMode.mock,
         initialSection: AppSection.explore,
       );
-      for (final key in ['recognition-start-pause', 'vision-settings-button']) {
-        final size = tester.getSize(find.byKey(ValueKey(key)));
+      for (final key in [
+        'ask-recognition',
+        'repeat-surroundings',
+        'recognition-start-pause',
+        'vision-settings-button',
+      ]) {
+        final control = find.byKey(ValueKey(key));
+        expect(control.hitTestable(), findsOneWidget);
+        final size = tester.getSize(control);
         expect(size.width, greaterThanOrEqualTo(56));
         expect(size.height, greaterThanOrEqualTo(56));
       }
