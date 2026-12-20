@@ -151,7 +151,7 @@ void main() {
           .list(recursive: true)
           .where((e) => e is File)
           .toList();
-      expect(files.map((f) => f.path.split('/').last).toSet(), {
+      expect(files.map((f) => f.uri.pathSegments.last).toSet(), {
         'catalog.enc',
         '.lock',
       });
@@ -212,21 +212,27 @@ void main() {
         (e) =>
             e is File &&
             e.path.endsWith('.enc') &&
-            !e.path.endsWith('/catalog.enc'),
+            e.uri.pathSegments.last != 'catalog.enc',
       )
       .cast<File>()
       .single;
 
-  test('a link to genuine ciphertext is rejected until restored', () async {
-    final id = await add();
-    final record = await recordFile();
-    final original = await record.rename('${record.path}.backup');
-    final link = await Link(record.path).create(original.path);
-    await expectLater(store.read(id), fails('corrupt'));
-    await link.delete();
-    await original.rename(record.path);
-    expect((await store.read(id))['id'], id);
-  });
+  test(
+    'a link to genuine ciphertext is rejected until restored',
+    () async {
+      final id = await add();
+      final record = await recordFile();
+      final original = await record.rename('${record.path}.backup');
+      final link = await Link(record.path).create(original.path);
+      await expectLater(store.read(id), fails('corrupt'));
+      await link.delete();
+      await original.rename(record.path);
+      expect((await store.read(id))['id'], id);
+    },
+    skip: Platform.isWindows
+        ? 'Windows requires symlink privilege (Developer Mode / Admin)'
+        : null,
+  );
 
   test(
     'tampered ciphertext is rejected without silently deleting it',

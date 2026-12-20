@@ -204,7 +204,8 @@ class EncryptedRouteStore {
           recursive: true,
           followLinks: false,
         )) {
-          if (f is File && !f.path.endsWith('/.lock')) {
+          if (f is File &&
+              f.uri.pathSegments.where((s) => s.isNotEmpty).last != '.lock') {
             throw const RouteStoreFailure(RouteProblem.keyUnavailable);
           }
         }
@@ -989,8 +990,11 @@ class EncryptedRouteStore {
         }
       }
     }
+    final keepNative = {
+      for (final k in keep) k.replaceAll('/', Platform.pathSeparator),
+    };
     await for (final f in directory.list(recursive: true, followLinks: false)) {
-      if (f is File && !keep.contains(f.path)) await f.delete();
+      if (f is File && !keepNative.contains(f.path)) await f.delete();
     }
     for (final id in (cat['deleted'] as Map).keys) {
       await _removeDir(id as String);

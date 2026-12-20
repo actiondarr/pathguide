@@ -152,7 +152,7 @@ void main() {
             (f) =>
                 f is File &&
                 f.path.endsWith('.enc') &&
-                !f.path.endsWith('/catalog.enc'),
+                f.uri.pathSegments.last != 'catalog.enc',
           )
           .cast<File>()
           .toList();
@@ -190,7 +190,7 @@ void main() {
           (f) =>
               f is File &&
               f.path.endsWith('.enc') &&
-              !f.path.endsWith('/catalog.enc'),
+              f.uri.pathSegments.last != 'catalog.enc',
         )
         .toList();
     expect(files, isNotEmpty);
