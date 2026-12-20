@@ -17,7 +17,7 @@
 | Android 步行代理 | `computeWalkingRoute` 有程式，部署與真機待核。iPhone 戶外路線由 MapKit 處理。 |
 | 訓練與模型交付 | iPhone 開發分支接通本機路標候選儲存及人工覆核。雲端快照、排程、GPU worker、registry 及私人更新未接。 |
 
-遠端 Functions 入口見 [index.js](../backend/functions/index.js)。共用 AI／analyzeMenu 的雲端版本見下文，不等同遠端開發分支的原始碼或使用者已安裝版本。
+後端依 Firebase Functions v2 Multi-Codebase 拆為 `nav-proxy`、`scene-vlm`、`user-data` 三個獨立部署單元（[firebase.json](../backend/firebase.json) · [user-data](../backend/services/user-data/index.js)）。共用 AI／analyzeMenu 的雲端版本見下文，不等同遠端開發分支的原始碼或使用者已安裝版本。
 
 <a id="data-contracts"></a>
 
@@ -44,7 +44,7 @@
 | 配額 | `photoQuotas/{UTC日期}` 每日總候選 100 張、自動 50 張、場景取樣 10 張。自動候選及場景取樣至少相隔 30／60 秒。觸發為 `manual_report`、`low_confidence`、`scene_sample`。 |
 | 清理 | 未覆核照片及關聯問題預設三十日，核准問題沿用原到期日。`expirePhotoCandidates` 每小時每批最多 200 張，`removeLatePhotoObjects` 處理遲到物件。 |
 
-[照片政策](../backend/functions/photo_policy.js) · [裝置待傳佇列](../app/lib/photos/encrypted_photo_queue.dart)
+[照片政策](../backend/services/user-data/photo_policy.js) · [共用認證守衛](../backend/services/user-data/auth_guard.js) · [裝置待傳佇列](../app/lib/photos/encrypted_photo_queue.dart)
 
 <a id="3-管理員覆核與自動批次覆核api本機驗證部署排程未啟用"></a>
 
@@ -83,7 +83,7 @@
 - **歷史試驗許可。** 11月27日紀錄所列窗口12月2日03:17:29（香港時間）到期；保留[原帳本證據](../verification/scene-access-renewal-20261127.json)，不可用歷史金額及次數推定現行許可，不自動續期、重設或加額。
 - **診斷與保存。** `operation:status` 只讀安全數值與最近三個固定結果，無取相、預留或推理。以頂層欄位替換結果，保留其他計數。遲到回覆再驗有效帳戶。App 和自家後端不長期保存相片／描述原文。供應商保留政策另核。場景資料不可加入訓練。
 
-[場景 Function](../backend/functions/scene_function.js) · [回覆驗證](../backend/functions/scene_description.js) · [試驗帳本](../backend/functions/scene_trial.js) · [部署與到期紀錄](../verification/scene-100-five-days-20261109.json) · [拒絕分類證據](../verification/scene-content-detail-20261109.json)
+[場景 Function](../backend/services/scene-vlm/scene_function.js) · [回覆驗證](../backend/services/scene-vlm/scene_description.js) · [試驗帳本](../backend/services/scene-vlm/scene_trial.js) · [部署與到期紀錄](../verification/scene-100-five-days-20261109.json) · [拒絕分類證據](../verification/scene-content-detail-20261109.json)
 
 <a id="local-route-contract"></a>
 
@@ -158,7 +158,7 @@
 
 - iOS 使用相符 Firebase App／bundle ID 及 Google 登入，以 `app/tool/configure_firebase_ios.py` 寫本機配置。正式 App Check 待驗。`app/tool/run_iphone.sh --build-scene-trial` 建私人 Profile 安裝包，載入本機 Firebase／App Check 設定及受版本管理的 `app/config/scene.ios-trial.json`；該 JSON 只含兩個場景開關。
 - Android 使用相符 Firebase App／簽署 SHA、受限制的 Maps／Places 金鑰及 Google Play 服務。`NAVIGATION_GOOGLE_ENABLED` 待代理、App Check 及真機通過才開。公開導航前補營運者／聯絡、私隱及條款連結。 [Android 設定範本](../app/config/navigation.android.example.json)
-- 照片與覆核部署先驗計費、儲存、規則、索引、App Check、人員與容量。`backend/functions` 的 `pnpm test` 驗 Functions，`backend` 的 `pnpm test` 跑 Firestore／Storage Emulator（Node 22、Java 21）。場景部署只選 `describeScene`，核 Secret 引用、區域、帳戶及有效許可。
+- 後端採用單一 `backend/pnpm-workspace.yaml` 與三個獨立部署 codebase：`nav-proxy`（`256MiB`、無 `sharp`）、`scene-vlm`（`512MiB`、獨立 Qwen 密鑰）與 `user-data`（照片／回饋／帳號清理）。`backend` 內 `pnpm run test:unit` 驗三組服務單元測試，`pnpm test` 跑 Firestore／Storage Emulator（Node 22、Java 21）。場景部署只需 `firebase deploy --only functions:scene-vlm`，核 Secret 引用、區域、帳戶及有效許可。
 - 工作票通過檢查及覆核 → 提交所涉來源、文件及證據 → 推送 `feature/cross-platform-navigation` 並核遠端 → 標完成。裝機及共用模型版本另提交版本、lockfile、模型與映射，建不可變 tag／Release，核遠端後才安裝／交付。實驗版用 prerelease。手機交付節點依現行已核准工作決定，舊 P2–P5 不再是執行指令；受影響的本機資料保護仍須真機檢查。 [版本規則](../AGENTS.md)
 - 回退按 tag、lockfile、模型、資料相容及簽署重建，必要時新增遞增 iOS build。Release 附精確 SHA、驗收、限制及重裝方法。共用產物可存 Git／Release。私人照片、權重及報告留受權限保護的 UID scope，保留歷史版本供本人回退。
 
@@ -194,9 +194,11 @@
 | B15 戶外實錄及舊版固定路線契約／S1–S4 | 戶外 schema 9 使用獨立本機庫，保存分段 GPS 及實錄路標。驗重開、版本相容、下一趟重行、讀屏、收音及按需播放。舊版 schema 4–8 保存加密媒體、失敗紀錄及備註，沿用修訂檢查及容量／刪除互鎖。其逐趟候選另用加密庫及覆核修訂。同步待接。 |
 | B16 額外登入／S7 | Apple／電話以 Firebase provider linking 維持原 UID。處理登入衝突，驗跨平台、刪除及同 UID 復原。 |
 | B17 場景描述及共用 AI／S1 | 重用現有及本機新增 AI 服務，依用途區分閱讀、場景及意圖。Auth／App Check、預算、請求識別、資料最少化、結構驗證與取消；核實部署契約。AI 不直接授權行走安全；智能閱讀先驗 [R1–R4](FRONTEND-DESIGN.zh-HK.md#smart-reading-acceptance)，Android 對齊獨立排期。 |
-| B18 本機事件回饋／S1–S2 | 裝置短暫循環紀錄 → 明確保留加密草稿 → 可檢視、加附件及刪除。生產收件契約、權限及部署仍待接通。 |
+| B18 本機事件回饋／S1–S2 | 裝置短暫循環紀錄 → 明確保留加密草稿 → 可檢視、加附件及刪除。後端 `user-data` 已實作預設關閉的 `submitFeedback`／`listFeedbackStatus`／`expireFeedbackItems` 及 Firestore 規則並通過 Emulator 驗證；前端 `FeedbackPage` 已接入預設關閉的 `FirebaseFeedbackTransport`（`FEEDBACK_UPLOAD_ENABLED=false`），待正式部署與真機驗收。 |
 
 ## 9. 維護與追溯
+
+2026-12-20 後端 Multi-Codebase 拆分與回饋收件全鏈路：將單體 `backend/functions/` 拆分為 `services/nav-proxy`、`services/scene-vlm`、`services/user-data` 並統一單一 `backend/pnpm-lock.yaml`；實作預設關閉的 `submitFeedback`／`listFeedbackStatus`／`expireFeedbackItems` 及 `firestore.rules` 本人唯讀規則；前端 `FeedbackPage` 接入預設關閉的 `FirebaseFeedbackTransport`（`FEEDBACK_UPLOAD_ENABLED=false`）。[後端架構證據](../verification/backend-architecture-20261204.json)
 
 2026-12-15 規格收尾：補智能閱讀後端驗收及實際部署快照界線，跨層錄路沿用商場資料契約。未執行部署或功能測試；最新本機、服務及真機證據需另核。
 
