@@ -83,7 +83,10 @@ class RouteLearningStore {
         await lock.lock(FileLock.exclusive);
         var key = await vault.read();
         if (key == null) {
-          if (await directory.list().any((e) => !e.path.endsWith('/.lock'))) {
+          if (await directory.list().any(
+            (e) =>
+                e.uri.pathSegments.where((s) => s.isNotEmpty).last != '.lock',
+          )) {
             _fail('keyUnavailable');
           }
           key = [for (var i = 0; i < 32; i++) Random.secure().nextInt(256)];
@@ -503,8 +506,11 @@ class RouteLearningStore {
       for (final m in (cat['records'] as Map).values)
         '${directory.path}/${m['file']}',
     };
+    final keepNative = {
+      for (final k in keep) k.replaceAll('/', Platform.pathSeparator),
+    };
     await for (final f in directory.list(recursive: true, followLinks: false)) {
-      if (f is File && !keep.contains(f.path)) await f.delete();
+      if (f is File && !keepNative.contains(f.path)) await f.delete();
     }
   }
 }
