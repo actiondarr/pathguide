@@ -35,3 +35,5 @@ app/config/*.local.json
 
 # Generated review evidence stays outside the three canonical documents.
 dataset_pipeline/review_artifacts/
+
+backend/services/*/node_modules/
