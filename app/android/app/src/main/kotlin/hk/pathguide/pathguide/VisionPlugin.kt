@@ -529,6 +529,7 @@ class VisionPlugin(
         }
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (currentPreview !== view || detector == null) return@addListener
             runCatching { bindCamera(future.get(), view) }
                 .onFailure { Log.e(TAG, "绑定相机会话失败", it) }
         }, ContextCompat.getMainExecutor(context))
@@ -558,10 +559,12 @@ class VisionPlugin(
         provider.bindToLifecycle(
             owner, CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase, analysis,
         )
+        TaskWakeLock.set(activity?.window, "vision", true)
         Log.i(TAG, "相机会话已启动（预览 + 分析）")
     }
 
     fun stopCamera() {
+        TaskWakeLock.set(activity?.window, "vision", false)
         runCatching {
             ProcessCameraProvider.getInstance(context).get().unbindAll()
         }.onFailure { Log.w(TAG, "解绑相机失败（通常可忽略）", it) }
@@ -588,6 +591,7 @@ class VisionPlugin(
     private fun analyze(image: ImageProxy) {
         // 必须无论成败都 close，否则 CameraX 停止投递新帧，表现为画面卡死。
         try {
+            val observedAtMs = System.currentTimeMillis()
             analyzedFrames++
             val det = detector
             if (det == null) { lastAnalyzeSkip = "模型未就绪"; return }
@@ -647,6 +651,7 @@ class VisionPlugin(
             val payload = mapOf(
                 "detections" to detections.map { it.toMap() },
                 "inferenceMs" to ms,
+                "observedAtMs" to observedAtMs,
                 "frameWidth" to w,
                 "frameHeight" to h,
                 "analyzedFrames" to analyzedFrames,

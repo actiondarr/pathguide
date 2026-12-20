@@ -1,20 +1,50 @@
+import 'screen_reader.dart';
+import 'recognition_question_dialog.dart';
+import '../vision/recognition_question.dart';
+import '../l10n/app_language.dart';
+
 import 'dart:async';
+import 'dart:typed_data';
+
+import '../scene/live_scene_controller.dart';
+import '../feedback/feedback_page.dart';
+import '../feedback/feedback_trace.dart';
+import '../settings/prompt_settings.dart';
+import '../scene/live_scene_signal.dart';
+import '../scene/scene_backend.dart';
+import '../tts/speech_coordinator.dart';
 
 import 'package:flutter/foundation.dart'
     show kDebugMode, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show
+        Clipboard,
+        ClipboardData,
+        rootBundle,
+        MethodChannel,
+        PlatformException,
+        MissingPluginException;
 
 import '../overlay/box_painter.dart';
 import '../settings/app_settings.dart';
 import '../tts/announcer.dart';
 import '../tts/flutter_tts_speaker.dart';
+import '../tts/environment_speaker.dart';
 import '../vision/detection.dart';
 import '../vision/mock_vision_source.dart';
 import '../vision/platform_vision.dart';
 import '../vision/vision_preview.dart';
 import '../vision/vision_source.dart';
+import '../vision/result_summary.dart';
 import 'app_theme.dart';
+import '../account/account_ui.dart';
+import '../photos/photo_ui.dart';
+import '../photos/photo_controller.dart';
+import '../photos/firebase_photos.dart';
+import '../vision/model_manifest.dart';
+
+part 'recognition_diagnostics.dart';
 
 /// 界面可切换的检测来源种类。
 ///
@@ -30,21 +60,25 @@ enum SourceMode {
   mock,
 }
 
-/// M3 最小可见 Demo 的主界面。
-///
-/// 验收目标（见毕设设计 §9.1）：相机实时画面 + 检测框 + 中文标签 +
-/// FPS 与推理耗时 + 阈值滑条 + 粤语播报。
+/// Camera-first recognition page. Entry starts recognition and announcements;
+/// secondary controls live in a modal, with Pause always available.
 class DemoPage extends StatefulWidget {
   const DemoPage({
     super.key,
     this.initialMode = SourceMode.camera,
     required this.settings,
+    this.onBack,
+    this.onAccount,
+    this.developerControls = false,
   });
 
   /// Tests and demo tooling can start in mock mode without racing native setup.
   /// The shipped app keeps the camera default.
+  final bool developerControls;
   final SourceMode initialMode;
   final AppSettings settings;
+  final VoidCallback? onBack;
+  final VoidCallback? onAccount;
 
   @override
   State<DemoPage> createState() => _DemoPageState();
@@ -52,9 +86,186 @@ class DemoPage extends StatefulWidget {
 
 class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   late final FlutterTtsSpeaker _speaker;
+  late final EnvironmentSpeaker _environmentSpeaker;
+  late final _feedback = FeedbackTrace(widget.settings, 'recognition');
+  DateTime? _lastFeedbackFrame;
   late final Announcer _announcer;
+  late final SpeechCoordinator _voice;
+  late final LiveSceneController _scene;
+  bool get _sceneFeature =>
+      _isIOS && const bool.fromEnvironment('SCENE_DESCRIPTION_ENABLED');
+
+  bool get _recognizing => _active && _requestedRunning && _sourceReady;
+  bool get _canObserve => _recognizing && !_controlsOpen;
+
+  Future<Uint8List?> _captureScene() async {
+    final source = _source;
+    if (!_canObserve || source is! PlatformVision) return null;
+    final bytes = await source.captureSceneFrame();
+    return identical(source, _source) &&
+            _active &&
+            _requestedRunning &&
+            !_controlsOpen
+        ? bytes
+        : null;
+  }
+
+  int _scenePreparationRetries = 0;
+  bool _fallbackAnnounced = false;
+  Timer? _scenePreparationRetry;
+  void _retryScenePreparation(int generation, PlatformVision source) {
+    if (_scenePreparationRetries >= 2) return;
+    _scenePreparationRetry?.cancel();
+    _scenePreparationRetries++;
+    _scenePreparationRetry = Timer(
+      Duration(milliseconds: 500 * _scenePreparationRetries),
+      () {
+        if (_isCurrent(generation) &&
+            identical(source, _source) &&
+            !_controlsOpen) {
+          unawaited(_prepareScene(retry: true));
+        }
+      },
+    );
+  }
+
+  String get _fallbackMessage {
+    if (!_speakEnabled || !widget.settings.objectSpeech) {
+      return '場景描述暫時未能更新。物件播報已關閉。';
+    }
+    return _scene.restricted ? '場景分析受限，已恢復物件播報。' : '場景描述暫時未能更新，已恢復物件播報。';
+  }
+
+  void _sceneChanged() {
+    // One announcement per interruption, even if the reason changes during
+    // retries. Let a valid last sentence finish before announcing a limit.
+    if (!_scene.objectFallback) {
+      if (_fallbackAnnounced) {
+        _fallbackAnnounced = false;
+        unawaited(_voice.stopOwned(SpeechChannel.sceneStatus));
+      }
+    } else if (!_fallbackAnnounced &&
+        !_scene.speaking &&
+        _canSpeak &&
+        _speakEnabled &&
+        mounted &&
+        _active &&
+        _requestedRunning &&
+        !_controlsOpen) {
+      _fallbackAnnounced = true;
+      final message = _fallbackMessage;
+      unawaited(
+        _voice
+            .speakStatus(
+              message,
+              isCurrent: () =>
+                  mounted &&
+                  _active &&
+                  _requestedRunning &&
+                  !_controlsOpen &&
+                  _speakEnabled &&
+                  _scene.objectFallback &&
+                  _fallbackMessage == message,
+            )
+            .catchError((Object _) {}),
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  bool _preparingScene = false;
+  Future<void> _prepareScene({bool retry = false}) async {
+    if (_preparingScene || !_sceneFeature || !_canObserve) return;
+    final source = _source, generation = _sourceGeneration;
+    if (source is! PlatformVision) return;
+    _scenePreparationRetry?.cancel();
+    if (!retry) _scenePreparationRetries = 0;
+    _preparingScene = true;
+    try {
+      await _sceneSub?.cancel();
+      _sceneSub = source.sceneUpdates.listen(
+        (event) {
+          if (_isCurrent(generation) &&
+              identical(source, _source) &&
+              !_controlsOpen) {
+            _scene.observe(event.signal, sourceIssue: event.issue);
+            if (event.signal != null && _scene.available) {
+              _scenePreparationRetries = 0;
+            }
+          }
+        },
+        onError: (Object _) {
+          if (_isCurrent(generation)) {
+            _scene.preparationFailed('scene_stream');
+            _retryScenePreparation(generation, source);
+          }
+        },
+      );
+      await source.setSceneObservation(true);
+      if (_isCurrent(generation) && identical(source, _source)) {
+        _scene.setAvailable(true);
+        unawaited(_scene.refreshStatus());
+      }
+    } catch (error) {
+      if (!_isCurrent(generation) || !identical(source, _source)) return;
+      final code = error is PlatformException
+          ? error.code
+          : error is MissingPluginException
+          ? 'missing_plugin'
+          : error is TimeoutException
+          ? 'timeout'
+          : error is TypeError
+          ? 'type_error'
+          : error is StateError
+          ? 'state_error'
+          : 'unexpected';
+      _scene.preparationFailed(code);
+      _retryScenePreparation(generation, source);
+    } finally {
+      _preparingScene = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _startScene() async {
+    if (!_sceneFeature ||
+        !_sourceReady ||
+        !_requestedRunning ||
+        _mode != SourceMode.camera) {
+      return;
+    }
+    _stopSpeech();
+    _scene.interrupt();
+    _controlsOpen = true;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const AppText('開啟場景模式？'),
+        content: SingleChildScrollView(
+          child: AppText(
+            '開啟後會在畫面穩定時取相傳到 Qwen 分析，可能產生費用。先概述環境，再於重要變化或轉向後補充。場景模式會暫停普通物件播報。分析受限、失敗或等候達五秒時，會按設定恢復物件播報。收到有效描述後會再以場景為主。導航提示優先。只描述可見畫面，不判斷距離或通行。可隨時關閉。伺服器許可、到期時間及費用限制仍然適用，開關不會重設用量。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const AppText('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const AppText('同意並開始'),
+          ),
+        ],
+      ),
+    );
+    _controlsOpen = false;
+    if (!mounted || !_recognizing || accepted != true) return;
+    _scene.setAutomatic(true);
+  }
 
   StreamSubscription<VisionFrame>? _sub;
+  StreamSubscription<LiveSceneUpdate>? _sceneSub;
+  bool _diagnosticsBusy = false;
 
   SourceMode _mode = SourceMode.camera;
 
@@ -63,18 +274,61 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   /// 相机与假数据都是 [VisionSource]，UI 不再需要知道用的是哪一个
   /// （只有渲染预览时按 [_mode] 决定显示相机视图还是网格背景）。
   VisionSource? _source;
+  PhotoController? _photos;
+  Timer? _photoTimer;
+  int _photoTick = 0;
+  void _setupPhotos() {
+    _photos = PhotoScope.maybeOf(context);
+    _photoTimer ??= Timer.periodic(const Duration(seconds: 30), (_) async {
+      final photos = _photos;
+      if (photos == null || !_canObserve || _mode != SourceMode.camera) {
+        return;
+      }
+      _photoTick++;
+      if (photos.autoCapture) {
+        await _capturePhoto(
+          _photoTick.isEven ? 'scene_sample' : 'low_confidence',
+        );
+      }
+      await photos.uploadPending();
+    });
+  }
+
+  Future<void> _capturePhoto(String trigger) async {
+    // Manual capture is available from the open controls sheet.
+    if (!_recognizing || _mode != SourceMode.camera) return;
+    final source = _source;
+    final key = source is PlatformVision ? source.modelManifestKey : null;
+    if (key == null) return;
+    final parsed = parseModelManifest(await rootBundle.loadString(key));
+    if (!parsed.ok || !identical(source, _source)) return;
+    final manifest = parsed.manifest!;
+    await _photos?.capture((requested) async {
+      final captured = await captureNativePhoto(
+        requested,
+        modelVersion: manifest.version,
+        classMapVersion:
+            '${manifest.version}:${manifest.modelClassIds.join(",")}',
+      );
+      return identical(source, _source) && _active && _requestedRunning
+          ? captured
+          : null;
+    }, trigger: trigger);
+  }
 
   double _threshold = 0.30;
   bool _speakEnabled = true;
   bool _showLabels = true;
+  bool _pilotModel = true;
 
   List<Detection> _detections = const <Detection>[];
 
   double _inferenceMs = 0;
   double _fps = 0;
+  var _freshness = FrameFreshness();
   DateTime _lastFrameAt = DateTime.now();
 
-  String _status = '正在初始化…';
+  String _status = '尚未開始辨識';
   String? _statusError;
 
   /// 本次初始化是否成功。用于状态栏配色与错误面板显示。
@@ -87,6 +341,20 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   Future<void> _transition = Future<void>.value();
   Future<void>? _speechStop;
   bool _controlsOpen = false;
+  bool _requestedRunning = false;
+  bool _hasStarted = false;
+  bool _screenReader = false;
+  DateTime? _lastResultAt;
+  Timer? _resultExpiry;
+  String _readback = '正在準備辨識…';
+  bool _resumeAfterInterruption = false;
+  bool _initializing = false;
+  Completer<void>? _foreground;
+  String? _pendingStatusAnnouncement;
+  final FocusNode _settingsFocus = FocusNode();
+  bool _reading = false;
+
+  bool get _canSpeak => _screenReader || _speechReady;
 
   bool get _isIOS => defaultTargetPlatform == TargetPlatform.iOS;
 
@@ -114,9 +382,40 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _speaker = FlutterTtsSpeaker(speechRate: widget.settings.speechSpeed.rate);
+    _speaker = FlutterTtsSpeaker(
+      speechRate: widget.settings.speechSpeed.rate,
+      language: widget.settings.language,
+      onPlaybackEvent: (event) {
+        _feedback.playback(event);
+        if (_voice.owner == SpeechChannel.scene &&
+            _scene.speechOutputSubmitted) {
+          _scene.playbackEvent(event.name);
+        }
+      },
+    );
+    _environmentSpeaker = EnvironmentSpeaker(
+      tts: FeedbackTts(_feedback, _speaker),
+      screenReaderActive: () => _screenReader,
+      announce: _announceWithScreenReader,
+      translate: (text) => appText(text, widget.settings.language),
+    );
+    _voice = SpeechCoordinator(_environmentSpeaker);
+    _scene = LiveSceneController(
+      capture: _captureScene,
+      backend: FirebaseSceneBackend(),
+      detail: () => widget.settings.sceneDetail,
+      speaker: _CantoneseSceneSpeaker(
+        _voice,
+        () => _speakEnabled && (_screenReader || _speaker.isCantonese),
+        (value) => _scene.canDeliverText(value),
+        (event) => _scene.speechEvent(event),
+      ),
+      speechEnvironment: () =>
+          '播報${_speakEnabled ? '開' : '關'}；路由${_screenReader ? 'VoiceOver' : 'TTS'}；語言${_speaker.resolvedLanguage ?? '未準備'}',
+    );
+    _scene.addListener(_sceneChanged);
     _announcer = Announcer(
-      speaker: _speaker,
+      speaker: _voice.channel(SpeechChannel.environment),
       minSpeakScore: widget.settings.speakThreshold,
     );
     widget.settings.addListener(_applySettings);
@@ -130,7 +429,40 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _setupPhotos();
+    final reader = MediaQuery.accessibleNavigationOf(context);
+    if (reader != _screenReader) {
+      _screenReader = reader;
+      _stopSpeech();
+    }
+  }
+
+  Future<void> _announceWithScreenReader(String text) async {
+    if (!mounted || !_active || _controlsOpen) return;
+    if (!_requestedRunning &&
+        (_statusError == null ||
+            text != appText(_readback, widget.settings.language))) {
+      return;
+    }
+    if (_voice.owner == SpeechChannel.scene) _scene.playbackEvent('voiceover');
+    if (MediaQuery.supportsAnnounceOf(context)) {
+      _feedback.submitted(text, voiceOver: true);
+      await context.announceToScreenReader(text);
+    } else {
+      // Accessible result remains available even when a platform cannot send
+      // explicit announcements. Do not fall back to simultaneous TTS.
+      setState(() => _readback = text);
+      _feedback.submitted(text, voiceOver: true);
+    }
+  }
+
   void _applySettings() {
+    if (!widget.settings.objectSpeech) {
+      unawaited(_voice.stopOwned(SpeechChannel.environment));
+    }
     _announcer.minSpeakScore = widget.settings.speakThreshold;
     if (mounted) setState(() {});
     if (_speaker.speechRate != widget.settings.speechSpeed.rate) {
@@ -141,9 +473,143 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   Future<void> _bootstrap() async {
     // 語音初始化獨立進行，語音服務不可用時仍可操作介面。
     unawaited(_initSpeaker());
-    if (!_active) return;
-    if (_isIOS || defaultTargetPlatform == TargetPlatform.android) {
-      await _switchSource(_mode);
+    await _startRecognition();
+  }
+
+  Future<void> _startRecognition({bool resuming = false}) async {
+    if (!_active || _requestedRunning) return;
+    setState(() {
+      _requestedRunning = true;
+      _statusError = null;
+      _hasStarted = true;
+      _resumeAfterInterruption = false;
+      _pendingStatusAnnouncement = resuming ? '辨識已恢復' : '辨識已開始';
+      _readback = '正在準備辨識…';
+      _lastResultAt = null;
+    });
+    await _switchSource(_mode);
+  }
+
+  void _resetSourceResults() {
+    _sourceReady = false;
+    _detections = const [];
+    _lastResultAt = null;
+    _diagnostics = null;
+  }
+
+  void _pauseRecognition({bool interrupted = false}) {
+    _resultExpiry?.cancel();
+    _resumeAfterInterruption = interrupted;
+    _initializing = false;
+    _pendingStatusAnnouncement = null;
+    _releaseForegroundWait();
+    ++_sourceGeneration;
+    _requestedRunning = false;
+    _stopSpeech();
+    _diagTimer?.cancel();
+    setState(() {
+      _resetSourceResults();
+      _status = '辨識已暫停';
+      _statusError = null;
+      _readback = '已暫停辨識及播報';
+    });
+    final stopping = _stopVision();
+    _transition = _transition.then((_) => stopping);
+  }
+
+  String _summarize(List<Detection> detections) => resultSummary(
+    detections,
+    minScore: widget.settings.speakThreshold,
+    simulated: _mode == SourceMode.mock,
+  );
+
+  RecognitionQuestion? _answeredQuestion;
+  String? _answer;
+  Timer? _answerExpiry;
+
+  Future<void> _ask() async {
+    if (!_canObserve) return;
+    setState(() => _controlsOpen = true);
+    _stopSpeech();
+    final english = widget.settings.language == AppLanguage.english;
+    RecognitionQuestion? question;
+    try {
+      await _speechStop;
+      if (!mounted || !_recognizing) return;
+      question = await showDialog<RecognitionQuestion>(
+        context: context,
+        builder: (_) =>
+            RecognitionQuestionDialog(english: english, voiceAvailable: _isIOS),
+      );
+    } finally {
+      if (mounted) setState(() => _controlsOpen = false);
+    }
+    if (!mounted || !_recognizing) return;
+    if (question == null) {
+      await _announcePendingStatus();
+      return;
+    }
+    await _readCurrentResult(question);
+  }
+
+  String _answerFor(RecognitionQuestion question, List<Detection> detections) {
+    final english = widget.settings.language == AppLanguage.english;
+    final source = _source;
+    if (source is PlatformVision &&
+        question.label != null &&
+        !source.classIds.contains(question.label!.id)) {
+      return english
+          ? 'This model does not support that object.'
+          : '目前模型未支援呢類物件。';
+    }
+    final prefix = _mode == SourceMode.mock
+        ? (english ? 'Simulated result. ' : '模擬結果：')
+        : '';
+    return prefix +
+        question.answer(
+          detections,
+          threshold: widget.settings.speakThreshold,
+          english: english,
+        );
+  }
+
+  Future<void> _readCurrentResult([RecognitionQuestion? question]) async {
+    if (!_sourceReady ||
+        !_active ||
+        _controlsOpen ||
+        (_reading && question == null)) {
+      return;
+    }
+    final generation = _sourceGeneration;
+    _reading = true;
+    try {
+      _stopSpeech();
+      await _speechStop;
+      if (!_isCurrent(generation) || _controlsOpen) return;
+      final time = _lastResultAt;
+      final text =
+          time == null ||
+              DateTime.now().difference(time) > FrameFreshness.lifetime
+          ? '暫時未有最新結果，請保持手機穩定再試。'
+          : question == null
+          ? _summarize(_detections)
+          : _answerFor(question, _detections);
+      if (question != null) {
+        _answeredQuestion = question;
+        setState(() => _answer = text);
+        _answerExpiry = Timer(FrameFreshness.lifetime, () {
+          if (mounted) setState(_clearAnswer);
+        });
+      } else {
+        setState(() => _readback = text);
+      }
+      await _voice.channel(SpeechChannel.environment).speak(text);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _ttsError = '未能讀出結果，請閱讀下方結果或稍後重試。');
+      }
+    } finally {
+      _reading = false;
     }
   }
 
@@ -156,6 +622,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         _speechReady = lang != null;
         _ttsError = lang == null ? '未找到可用語音，請檢查系統語音設定' : null;
       });
+      await _announcePendingStatus();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -172,7 +639,14 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   VisionSource _makeSource(SourceMode mode) {
     switch (mode) {
       case SourceMode.camera:
-        return PlatformVision();
+        return PlatformVision(
+          modelAssetKey: _pilotModel
+              ? defaultModelAssetKey
+              : legacyModelAssetKey,
+          modelManifestKey: _pilotModel
+              ? defaultModelManifestKey
+              : legacyModelManifestKey,
+        );
       case SourceMode.mock:
         // 假源的原始帧尺寸与旋转角与相机实现保持一致，
         // 这样「假数据下框画对了」才能推出「相机下也会画对」。
@@ -188,6 +662,10 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
   /// 切换检测来源：停旧的、起新的、重接流与诊断轮询。
   Future<void> _switchSource(SourceMode mode) async {
     if (!mounted || !_active) return;
+    if (!_requestedRunning) {
+      setState(() => _mode = mode);
+      return;
+    }
     final generation = ++_sourceGeneration;
     setState(() => _mode = mode);
     _stopSpeech();
@@ -196,10 +674,18 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     await _transition;
   }
 
-  bool _isCurrent(int generation) =>
-      mounted && _active && generation == _sourceGeneration;
+  bool _isRequested(int generation) =>
+      mounted && _requestedRunning && generation == _sourceGeneration;
+
+  bool _isCurrent(int generation) => _active && _isRequested(generation);
 
   Future<void> _stopVision() async {
+    _scenePreparationRetry?.cancel();
+    _scenePreparationRetries = 0;
+    _scene.setAvailable(false);
+    final sceneCancelled = _sceneSub?.cancel();
+    _sceneSub = null;
+    _resultExpiry?.cancel();
     _diagTimer?.cancel();
     _diagTimer = null;
     final sub = _sub;
@@ -210,6 +696,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     final cancelled = sub?.cancel();
     final disposed = source?.dispose();
     await cancelled;
+    await sceneCancelled;
     await disposed;
   }
 
@@ -220,27 +707,41 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       if (!_isCurrent(generation)) return;
       _announcer.reset();
       _fps = 0;
+      _freshness = FrameFreshness();
       _lastFrameAt = DateTime.now();
       final source = _makeSource(mode);
       _source = source;
       setState(() {
-        _detections = const <Detection>[];
-        _diagnostics = null;
+        _resetSourceResults();
         _status = '正在初始化（${source.displayName}）…';
         _statusError = null;
-        _sourceReady = false;
       });
+      void streamFailed(Object error) {
+        if (!_isCurrent(generation)) return;
+        _pauseRecognition();
+        setState(() {
+          _status = '辨識資料流暫時不可用';
+          _statusError = '$error';
+        });
+        _notifyFailure('辨識已中斷，請按「重新嘗試」。');
+      }
+
       _sub = source.frames.listen(
         (frame) {
           if (_isCurrent(generation)) _onFrame(frame);
         },
-        onError: (Object e) {
-          if (_isCurrent(generation)) {
-            setState(() => _status = '辨識資料流出錯：$e');
-          }
-        },
+        onError: streamFailed,
+        onDone: () => streamFailed('stream_closed'),
       );
+      _initializing = true;
       final status = await source.initialize();
+      // Permission dialogs briefly make iOS inactive. Finish this same startup
+      // when foreground returns instead of requesting a second camera session.
+      if (!_active && _isRequested(generation)) {
+        _foreground ??= Completer<void>();
+        await _foreground!.future;
+      }
+      if (generation == _sourceGeneration) _initializing = false;
       if (!_isCurrent(generation)) {
         await _stopVision();
         return;
@@ -250,33 +751,72 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
       setState(() {
         _sourceReady = status.ok;
         _status = status.message;
-        _statusError = status.error;
+        _statusError = status.ok ? null : (status.error ?? status.message);
       });
+      if (!status.ok) {
+        _requestedRunning = false;
+        _stopSpeech();
+        final error = status.error ?? '';
+        _notifyFailure(
+          error.startsWith('camera_denied:') || error.contains('相機權限已被拒絕')
+              ? '未能開始辨識，請檢查相機權限後重試。'
+              : '未能開始辨識，請按「重新嘗試」。',
+        );
+        await _stopVision();
+        return;
+      }
+      if (_sceneFeature &&
+          mode == SourceMode.camera &&
+          source is PlatformVision) {
+        await _prepareScene();
+      }
+      await _announcePendingStatus();
+      if (!_isCurrent(generation)) return;
+      _armResultExpiry();
       if (mode == SourceMode.camera) {
         _diagTimer = Timer.periodic(const Duration(milliseconds: 500), (
           _,
         ) async {
-          final d = await source.diagnostics();
-          if (!_isCurrent(generation)) return;
-          if (d != null) setState(() => _diagnostics = d);
-          _logHud();
+          if (_diagnosticsBusy) return;
+          _diagnosticsBusy = true;
+          try {
+            final d = await source.diagnostics();
+            if (!_isCurrent(generation)) return;
+            if (d != null) setState(() => _diagnostics = d);
+            _logHud();
+          } finally {
+            _diagnosticsBusy = false;
+          }
         });
       }
     } catch (e) {
       await _stopVision();
       if (_isCurrent(generation)) {
         setState(() {
+          _initializing = false;
+          _pendingStatusAnnouncement = null;
+          _requestedRunning = false;
           _sourceReady = false;
+          _readback = '未能開始辨識';
           _status = '來源初始化失敗';
           _statusError = '$e';
         });
+        _notifyFailure('未能開始辨識，請按「重新嘗試」。');
       }
     }
   }
 
+  void _clearAnswer() {
+    _answeredQuestion = null;
+    _answerExpiry?.cancel();
+    _answer = null;
+  }
+
   void _stopSpeech() {
+    _clearAnswer();
+    _scene.interrupt();
     _announcer.enabled = false;
-    final stopping = _speaker.stop();
+    final stopping = _voice.stop();
     _speechStop = stopping;
     unawaited(
       stopping.then((_) {
@@ -285,99 +825,146 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     );
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    final active = state == AppLifecycleState.resumed;
-    if (active == _active) return;
-    _active = active;
-    if (active) {
-      unawaited(_switchSource(_mode));
-      return;
-    }
-    ++_sourceGeneration;
-    _diagTimer?.cancel();
-    _stopSpeech();
-    setState(() {
-      _sourceReady = false;
-      _detections = const <Detection>[];
-      _diagnostics = null;
-      _status = '辨識已暫停';
-      _statusError = null;
-    });
-    _transition = _transition.then((_) => _stopVision());
+  void _releaseForegroundWait() {
+    final waiting = _foreground;
+    _foreground = null;
+    if (waiting != null && !waiting.isCompleted) waiting.complete();
   }
 
-  /// 把 HUD 上的关键数字同步打一行到 logcat（仅 Debug 构建）。
-  ///
-  /// ## 为什么要有这一行
-  ///
-  /// 诊断信息原本只画在屏幕上，于是「真机验证」只能靠人眼看屏幕复述数字：
-  /// 无法无人值守、无法留证、也无法在远程排查时比对。
-  /// 截图虽然能留证，但要读屏幕上的小字仍需人工（或 OCR）。
-  ///
-  /// 这一行让整条链路变成**可被程序读取**的：帧率、耗时至 UI 的检测框数、
-  /// 原生分析帧数、最高分、无效值分类、几何输入、张量布局全在同一行里。
-  /// 于是「跑一次真机」= 装包 + 抓 logcat，不需要任何人盯屏幕。
-  ///
-  /// 字段名刻意用 ASCII，方便 grep：
-  ///
-  ///     HUD fps=.. inf=..ms det=.. analyzed=.. nativeDet=.. maxScore=.. ...
-  ///
-  /// 其中 `boxes=` 是**映射之后的屏幕矩形**（最多 3 个），
-  /// `paint=` 是画布会实际画出的框数——它按 `DetectionBoxPainter` 的规则
-  /// （`rect.width/height < 2` 视为噪点而跳过）算出来。
-  /// 这一项直接回答最初那句「HUD 有数字、屏幕上一个框都没有」：
-  /// `det>0` 而 `paint=0` 就说明矩形退化或被裁掉，而不是「类别没对上」。
-  void _logHud() {
-    if (!kDebugMode) return;
-    final d = _diagnostics;
-    final reasons = d == null || d.invalidByReason.isEmpty
-        ? '-'
-        : d.invalidByReason.entries.map((e) => '${e.key}=${e.value}').join(',');
-    final paint = _lastMapped
-        .where((m) => m.rect.width >= 2 && m.rect.height >= 2)
-        .length;
-    final boxes = _lastMapped
-        .take(3)
-        .map(
-          (m) =>
-              '(${m.rect.left.round()},${m.rect.top.round()},'
-              '${m.rect.width.round()}x${m.rect.height.round()})',
-        )
-        .join(' ');
-    debugPrint(
-      'HUD fps=${_fps.toStringAsFixed(1)} '
-      'inf=${_inferenceMs.toStringAsFixed(1)}ms '
-      'det=${_detections.length} '
-      'paint=$paint '
-      'speakMin=${_announcer.minSpeakScore.toStringAsFixed(2)} '
-      'boxes=[$boxes] '
-      'analyzed=${d?.analyzedFrames ?? -1} '
-      'nativeDet=${d?.detectionCount ?? -1} '
-      'maxScore=${(d?.frameMaxScore ?? 0).toStringAsFixed(3)} '
-      'invalid=${d?.invalidDetections ?? -1} '
-      'reasons=$reasons '
-      'fit=${_lastFit?.scale.toStringAsFixed(3) ?? '-'} '
-      'frame=${d?.frameWidth ?? 0}x${d?.frameHeight ?? 0} '
-      'rot=$_rotationDegrees '
-      'src=${_frameSize.width.toInt()}x${_frameSize.height.toInt()} '
-      'decode=${d?.decodeStats ?? '-'} '
-      'skip=${(d?.skippedReason.isNotEmpty ?? false) ? d!.skippedReason : '-'} '
-      'err=${(d?.analyzeError.isNotEmpty ?? false) ? d!.analyzeError : '-'}',
-    );
+  void _notifyFailure(String message) {
+    setState(() => _readback = message);
+    _pendingStatusAnnouncement = message;
+    unawaited(_announcePendingStatus());
+  }
+
+  Future<void> _announcePendingStatus() async {
+    // A failed source is already stopped. Only its current failure may speak.
+    if (!_requestedRunning && _statusError != null) {
+      final message = _pendingStatusAnnouncement,
+          generation = _sourceGeneration;
+      if (message == null || !_canSpeak || !_active || _controlsOpen) return;
+      _pendingStatusAnnouncement = null;
+      await _voice
+          .speakStatus(
+            message,
+            isCurrent: () =>
+                mounted &&
+                _active &&
+                !_requestedRunning &&
+                !_controlsOpen &&
+                _speakEnabled &&
+                generation == _sourceGeneration &&
+                _readback == message,
+          )
+          .catchError((Object _) {});
+      return;
+    }
+    if (_pendingStatusAnnouncement == null ||
+        !_canObserve ||
+        !_canSpeak ||
+        _reading) {
+      return;
+    }
+    final generation = _sourceGeneration;
+    _reading = true;
+    try {
+      await _speechStop;
+      if (!_isCurrent(generation) || _controlsOpen) return;
+      final text = _pendingStatusAnnouncement;
+      _pendingStatusAnnouncement = null;
+      if (text != null) {
+        await _voice.channel(SpeechChannel.environment).speak(text);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _ttsError = '未能播放狀態提示，請檢查語音設定。');
+    } finally {
+      _reading = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _feedback.clear();
+    }
+    _photos?.foreground(state == AppLifecycleState.resumed);
+    if (state != AppLifecycleState.resumed) {
+      unawaited(
+        const MethodChannel('hk.pathguide/vision')
+            .invokeMethod<void>('cancelCapture')
+            .catchError((Object _) {}),
+      );
+    }
+    if (state == AppLifecycleState.resumed) {
+      _active = true;
+      _releaseForegroundWait();
+      if (_resumeAfterInterruption) {
+        _resumeAfterInterruption = false;
+        unawaited(_startRecognition(resuming: true));
+      }
+      return;
+    }
+    _active = false;
+    if (!_requestedRunning && _statusError != null) {
+      _pendingStatusAnnouncement = null;
+      _stopSpeech();
+    }
+    if (state == AppLifecycleState.inactive && _initializing) {
+      _stopSpeech();
+      return;
+    }
+    if (_requestedRunning) {
+      _pauseRecognition(interrupted: true);
+    }
   }
 
   void _onFrame(VisionFrame frame) {
-    if (!mounted || !_active || !_sourceReady) return;
+    if (!mounted || !_recognizing) return;
     final now = DateTime.now();
+    final remaining = _freshness.accept(frame, now);
+    if (remaining == null) return;
     final dt = now.difference(_lastFrameAt).inMicroseconds;
     _lastFrameAt = now;
+    late final summary = _summarize(frame.detections);
+    if (widget.settings.feedbackEnabled &&
+        _mode == SourceMode.camera &&
+        (_lastFeedbackFrame == null ||
+            now.difference(_lastFeedbackFrame!) >=
+                const Duration(seconds: 1))) {
+      _lastFeedbackFrame = now;
+      _feedback.event('detection', {'summary': summary});
+    }
 
     // **不再按阈值过滤**：阈值已在来源内部生效（原生侧丢弃低分框，
     // 假源同样按 threshold 过滤）。两处各过滤一次时，不一致的表现是
     // 「滑动条不生效」或「框数对不上」，且不报错。
-    _announcer.enabled = _speakEnabled && _speechReady && _speechStop == null;
-    if (_announcer.enabled && _announcer.onFrame(frame.detections) != null) {
+    _lastResultAt = now.subtract(FrameFreshness.lifetime - remaining);
+    _armResultExpiry(remaining);
+    final question = _answeredQuestion;
+    if (question != null && _answerFor(question, frame.detections) != _answer) {
+      _clearAnswer();
+      unawaited(_voice.stopOwned(SpeechChannel.environment));
+    }
+    // Also retry after a delayed TTS setup or a screen-reader route change.
+    // The status helper serializes itself and reads only the active generation.
+    if (_pendingStatusAnnouncement != null) {
+      unawaited(_announcePendingStatus());
+    }
+    _announcer.enabled =
+        _speakEnabled &&
+        _scene.allowsObjectSpeech &&
+        _voice.owner != SpeechChannel.sceneStatus &&
+        _canSpeak &&
+        _speechStop == null &&
+        !_controlsOpen &&
+        !_reading &&
+        _answer == null &&
+        _pendingStatusAnnouncement == null;
+    if (_announcer.enabled &&
+        !_announcer.isSpeaking &&
+        widget.settings.objectSpeech &&
+        _announcer.onFrame(frame.detections) != null) {
       unawaited(
         _announcer.lastSpeech!.catchError((Object e) {
           if (!mounted) return;
@@ -392,6 +979,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
     setState(() {
       _detections = frame.detections;
+      _readback = summary;
       _inferenceMs = frame.inferenceMs;
       if (dt > 0) {
         // 指数平滑：瞬时值抖动太大，看不出真实帧率。
@@ -401,16 +989,67 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     });
   }
 
+  void _armResultExpiry([Duration remaining = FrameFreshness.lifetime]) {
+    _resultExpiry?.cancel();
+    final generation = _sourceGeneration;
+    _resultExpiry = Timer(remaining, () {
+      if (!_isCurrent(generation)) return;
+      _clearAnswer();
+      _announcer.enabled = false;
+      unawaited(_voice.stopOwned(SpeechChannel.environment));
+      setState(() {
+        _detections = const [];
+        _lastResultAt = null;
+        _fps = 0;
+        _readback = '結果已過期，正在重新取得。可暫停後重試或返回首頁。';
+      });
+      if (_canSpeak && _speakEnabled && !_controlsOpen && !_reading) {
+        unawaited(
+          _voice
+              .speakStatus(
+                _readback,
+                isCurrent: () =>
+                    _isCurrent(generation) &&
+                    _lastResultAt == null &&
+                    !_controlsOpen &&
+                    _speakEnabled,
+              )
+              .catchError((Object _) {
+                if (_isCurrent(generation)) {
+                  setState(() => _ttsError = '未能播放狀態提示，請檢查語音設定。');
+                }
+              }),
+        );
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _feedback.dispose();
+    _scenePreparationRetry?.cancel();
+    _scene.removeListener(_sceneChanged);
+    _resultExpiry?.cancel();
+    _photoTimer?.cancel();
     widget.settings.removeListener(_applySettings);
     WidgetsBinding.instance.removeObserver(this);
     _active = false;
+    _releaseForegroundWait();
     ++_sourceGeneration;
     _diagTimer?.cancel();
     _stopSpeech();
-    _transition = _transition.then((_) => _stopVision());
+    final stopping = _stopVision();
+    _transition = _transition.then((_) => stopping);
+    _scene.dispose();
+    _settingsFocus.dispose();
     super.dispose();
+  }
+
+  String get _statusLabel {
+    if (_statusError != null) return '辨識暫時不可用';
+    if (_sourceReady) return _mode == SourceMode.mock ? '模擬辨識中' : '辨識中';
+    if (_requestedRunning) return '準備中';
+    return _hasStarted ? '已暫停' : '尚未開始';
   }
 
   @override
@@ -418,26 +1057,241 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
+        child: Column(
           children: <Widget>[
-            ColoredBox(color: Colors.black, child: _previewArea()),
-            Positioned(left: 12, top: 12, child: _statusPill()),
-            Positioned(
-              right: 16,
-              bottom: 18,
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Row(
+                children: <Widget>[
+                  IconButton(
+                    tooltip: context.tr(
+                      widget.developerControls ? '返回測試列表' : '返回首頁',
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 56,
+                      minHeight: 56,
+                    ),
+                    onPressed: widget.onBack,
+                    icon: const Icon(Icons.arrow_back),
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: AppText(
+                        '即時物件辨識',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('ask-recognition'),
+                    onPressed: _recognizing ? _ask : null,
+                    child: Text(
+                      widget.settings.language == AppLanguage.english
+                          ? 'Ask'
+                          : '問一下',
+                    ),
+                  ),
+                  PromptSettingsButton(settings: widget.settings),
+                ],
+              ),
+            ),
+            if (widget.settings.feedbackEnabled && _mode == SourceMode.camera)
+              CaptureFeedbackButton(trace: _feedback),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Semantics(
-                button: true,
-                label: '開啟辨識設定',
-                child: FloatingActionButton(
-                  key: const ValueKey<String>('vision-settings-button'),
-                  heroTag: 'vision-settings',
-                  tooltip: '開啟辨識設定',
-                  onPressed: _showControls,
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: AppColors.onPrimary,
-                  child: const Icon(Icons.tune_rounded, size: 28),
+                key: const ValueKey<String>('vision-status-pill'),
+                liveRegion: !_sourceReady && _statusError == null,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AppText(
+                    '$_statusLabel · ${_speakEnabled ? "自動播報已開啟" : "自動播報已關閉"}',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 ),
+              ),
+            ),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  ExcludeSemantics(child: _previewArea()),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      width: double.infinity,
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * 0.28,
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      color: AppColors.background.withValues(alpha: 0.94),
+                      child: SingleChildScrollView(
+                        key: const ValueKey('vision-main-scroll'),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Semantics(
+                              liveRegion:
+                                  _screenReader &&
+                                  _speakEnabled &&
+                                  !_controlsOpen &&
+                                  !MediaQuery.supportsAnnounceOf(context),
+                              child: AppText(
+                                _answer ?? _readback,
+                                key: const ValueKey('current-result'),
+                              ),
+                            ),
+                            if (_ttsError != null)
+                              AppText(
+                                _ttsError!,
+                                style: const TextStyle(
+                                  color: AppColors.warning,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_sceneFeature)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.24,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SwitchListTile(
+                          key: const ValueKey('live-scene-auto'),
+                          dense: true,
+                          title: const AppText('場景模式'),
+                          subtitle: _scene.objectFallback
+                              ? AppText(_fallbackMessage)
+                              : null,
+                          value: _scene.automatic,
+                          onChanged:
+                              !_controlsOpen &&
+                                  (_scene.automatic ||
+                                      _scene.available &&
+                                          !_scene.restricted &&
+                                          _scene.attempts <
+                                              _scene.maxSessionAttempts)
+                              ? (value) {
+                                  if (value) {
+                                    unawaited(_startScene());
+                                  } else {
+                                    _scene.setAutomatic(false);
+                                  }
+                                }
+                              : null,
+                        ),
+                        if (!_scene.available &&
+                            _sourceReady &&
+                            _requestedRunning &&
+                            _mode == SourceMode.camera)
+                          OutlinedButton(
+                            key: const ValueKey('live-scene-prepare'),
+                            onPressed: _preparingScene ? null : _prepareScene,
+                            child: Text(
+                              _preparingScene ? '正在準備場景分析…' : '重試場景準備',
+                            ),
+                          ),
+                        Text(
+                          _scene.status,
+                          key: const ValueKey('live-scene-status'),
+                        ),
+                        Text(
+                          '後端：${_scene.backendStatus}；拒絕原因：${_scene.rejectionDescription}',
+                          key: const ValueKey('live-scene-outcome'),
+                        ),
+                        if (_scene.text != null)
+                          Text(
+                            _scene.text!,
+                            key: const ValueKey('live-scene-result'),
+                          ),
+                        Text('播音：${_scene.speechStatus}'),
+                        if (_scene.serverLimits != null)
+                          Text(
+                            '伺服器累計 ${_scene.serverLimits!.count}／${_scene.serverLimits!.maxRequests} 次；當前許可餘下 ${_scene.serverLimits!.windowRemaining} 次；仍受費用上限限制。',
+                          ),
+                        ExpansionTile(
+                          key: const ValueKey('live-scene-diagnostics'),
+                          title: const Text('場景測試資料'),
+                          children: [
+                            TextButton(
+                              key: const ValueKey('live-scene-test-speech'),
+                              onPressed: _scene.canTestSpeech
+                                  ? _scene.testSpeech
+                                  : null,
+                              child: const Text('本機語音測試（不取相／不上傳）'),
+                            ),
+                            TextButton.icon(
+                              key: const ValueKey(
+                                'live-scene-copy-diagnostics',
+                              ),
+                              onPressed: () => Clipboard.setData(
+                                ClipboardData(text: _scene.diagnostics),
+                              ),
+                              icon: const Icon(Icons.copy),
+                              label: const Text('複製測試資料'),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(_scene.diagnostics),
+                            ),
+                          ],
+                        ),
+                        if (_scene.preparationCode != null)
+                          ExpansionTile(
+                            title: const Text('場景準備資料'),
+                            children: [Text('初始化狀態：${_scene.preparationCode}')],
+                          ),
+                        if (_scene.attempts > 0)
+                          Text(
+                            '本次使用已嘗試 ${_scene.attempts}／${_scene.maxSessionAttempts} 次；估算 US\$${_scene.estimatedUsd.toStringAsFixed(6)}${_scene.usageUnknown ? '（另有未知用量）' : ''}，不是帳單硬上限。',
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FilledButton(
+                      key: const ValueKey('recognition-start-pause'),
+                      onPressed: _requestedRunning
+                          ? _pauseRecognition
+                          : _startRecognition,
+                      child: AppText(
+                        _requestedRunning
+                            ? '暫停辨識'
+                            : _statusError != null
+                            ? '重新嘗試'
+                            : '繼續辨識',
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey<String>('vision-settings-button'),
+                      focusNode: _settingsFocus,
+                      onPressed: _showControls,
+                      icon: const Icon(Icons.tune_rounded),
+                      label: const AppText('更多操作'),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -446,91 +1300,98 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _statusPill() {
-    final hasError = !_sourceReady && _statusError != null;
-    final paused = _status == '辨識已暫停';
-    final color = _sourceReady
-        ? AppColors.success
-        : (hasError ? AppColors.danger : AppColors.warning);
-    final label = _sourceReady
-        ? '辨識中'
-        : (hasError ? '需要處理' : (paused ? '已暫停' : '準備中'));
-
-    return Semantics(
-      key: const ValueKey<String>('vision-status-pill'),
-      button: hasError,
-      label: '辨識狀態：$label${hasError ? '，點擊查看詳情' : ''}',
-      child: Material(
-        color: AppColors.background.withValues(alpha: 0.78),
-        shape: StadiumBorder(
-          side: BorderSide(color: color.withValues(alpha: 0.78)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: hasError ? _showControls : null,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    _sourceReady
-                        ? Icons.check_circle_rounded
-                        : (hasError
-                              ? Icons.error_rounded
-                              : (paused
-                                    ? Icons.pause_circle_rounded
-                                    : Icons.hourglass_top_rounded)),
-                    color: color,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _showControls() async {
     if (_controlsOpen || !mounted) return;
     _controlsOpen = true;
+    _stopSpeech();
+    bool replay = false;
+    bool openAccount = false;
     try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        showDragHandle: true,
-        backgroundColor: AppColors.surface,
-        barrierColor: Colors.black.withValues(alpha: 0.58),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-        ),
-        builder: (sheetContext) => _LiveControlsSheet(
-          contentBuilder: (refresh) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _statusBar(),
-              _metricStrip(),
-              _controlPanel(refresh: refresh),
-            ],
-          ),
-        ),
-      );
+      replay =
+          await showModalBottomSheet<bool>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            showDragHandle: true,
+            backgroundColor: AppColors.surface,
+            barrierColor: Colors.black.withValues(alpha: 0.58),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+            ),
+            builder: (sheetContext) => _LiveControlsSheet(
+              contentBuilder: (refresh) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('read-current-result'),
+                          onPressed: _sourceReady
+                              ? () => Navigator.of(sheetContext).pop(true)
+                              : null,
+                          icon: const Icon(Icons.replay_rounded),
+                          label: const AppText('重播目前結果'),
+                        ),
+                        if (_photos != null) ...[
+                          const SizedBox(height: 12),
+                          FilledButton.tonalIcon(
+                            onPressed:
+                                _photos!.canCapture &&
+                                    _sourceReady &&
+                                    _mode == SourceMode.camera
+                                ? () async {
+                                    await _capturePhoto('manual_report');
+                                    refresh();
+                                  }
+                                : null,
+                            icon: const Icon(Icons.add_a_photo_outlined),
+                            label: const AppText('回報辨識問題並擷取照片'),
+                          ),
+                          if (_photos!.message != null)
+                            Semantics(
+                              liveRegion: true,
+                              child: AppText(_photos!.message!),
+                            ),
+                          const PhotoEntry(),
+                        ],
+                        if (widget.onAccount != null) ...[
+                          const SizedBox(height: 12),
+                          AccountEntry(
+                            onManage: () {
+                              openAccount = true;
+                              Navigator.of(sheetContext).pop(false);
+                            },
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        const AppText('後置相機朝向要辨識的環境，保持手機穩定。沒有結果不代表前方安全。'),
+                      ],
+                    ),
+                  ),
+                  _statusBar(),
+                  if (widget.developerControls) _metricStrip(),
+                  _controlPanel(refresh: refresh),
+                ],
+              ),
+            ),
+          ) ??
+          false;
     } finally {
       _controlsOpen = false;
+      _announcer.reset();
+      if (mounted) _settingsFocus.requestFocus();
+    }
+    if (openAccount && mounted) {
+      widget.onAccount?.call();
+      return;
+    }
+    if (replay && mounted) {
+      await _readCurrentResult();
+    } else {
+      await _announcePendingStatus();
     }
   }
 
@@ -538,6 +1399,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
   Widget _previewArea() {
     return LayoutBuilder(
+      key: const ValueKey('recognition-preview'),
       builder: (context, constraints) {
         final viewSize = Size(constraints.maxWidth, constraints.maxHeight);
         // [VisionSource.frameSize] 与检测框坐标同属一个**已转正**的坐标系
@@ -552,7 +1414,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
         return Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            if (_mode == SourceMode.camera)
+            if (_mode == SourceMode.camera && _requestedRunning)
               const VisionPreview()
             else
               _mockScene(),
@@ -562,6 +1424,13 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                 painter: DetectionBoxPainter(
                   mapped: mapped,
                   showLabels: _showLabels,
+                  englishLabels:
+                      widget.settings.language == AppLanguage.english,
+                  fontFamily: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.fontFamily,
+                  textScaler: MediaQuery.textScalerOf(context),
                 ),
               ),
             ),
@@ -580,7 +1449,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      if (_statusError == null)
+                      if (_requestedRunning && _statusError == null)
                         const SizedBox(
                           width: 18,
                           height: 18,
@@ -593,7 +1462,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                           size: 20,
                         ),
                       const SizedBox(width: 10),
-                      Text(_statusError == null ? '正在準備辨識' : '辨識暫時不可用'),
+                      Flexible(child: AppText(_statusLabel)),
                     ],
                   ),
                 ),
@@ -604,349 +1473,20 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _metricStrip() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: _metricCard(
-              icon: Icons.speed_rounded,
-              value: _fps.toStringAsFixed(1),
-              label: _mode == SourceMode.mock ? '模擬 FPS' : '更新 FPS',
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _metricCard(
-              icon: Icons.bolt_rounded,
-              value: '${_inferenceMs.toStringAsFixed(0)} ms',
-              label: '推理耗時',
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _metricCard(
-              icon: Icons.center_focus_strong_rounded,
-              value: '${_detections.length}',
-              label: '辨識物件',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricCard({
-    required IconData icon,
-    required String value,
-    required String label,
-  }) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 68),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(icon, size: 16, color: AppColors.primary),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
-                  style: const TextStyle(
-                    color: AppColors.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            maxLines: 1,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// 假数据模式下的背景：网格 + 十字线，让框的位移更容易看出来。
   Widget _mockScene() {
     return CustomPaint(painter: _GridPainter());
-  }
-
-  /// 几何一致性检查：**分析流尺寸**与**预览流尺寸**是否一致。
-  ///
-  /// ## 为什么需要这条
-  ///
-  /// 预览由 CameraX 自己缩放显示，而框的位置由 Dart 用分析流的尺寸算出。
-  /// 两条流的宽高比若不同，画面与框就会**系统性错位**——而且不报错。
-  /// 这是「预览和框对不上」这类问题最难查的一种成因，所以显式检查。
-  ///
-  /// 返回 null 表示一致（或无数据可判）。
-  String? _geometryWarning() {
-    final d = _diagnostics;
-    if (d == null || d.frameWidth <= 0 || d.frameHeight <= 0) return null;
-    // d.frameWidth/Height 是**原始**帧尺寸；来源报的 frameSize 已是旋转后，
-    // 所以比较时把来源的也转回原始尺寸。
-    final raw = rotatedFrameSize(_frameSize, _rotationDegrees);
-    final same =
-        raw.width.round() == d.frameWidth &&
-        raw.height.round() == d.frameHeight;
-    if (same) return null;
-    return '幾何不一致：畫框用 ${raw.width.round()}x${raw.height.round()}，'
-        '分析流實際 ${d.frameWidth}x${d.frameHeight} → 框會整體偏移';
-  }
-
-  Widget _perfPanel() {
-    final style = const TextStyle(
-      color: Colors.white,
-      fontSize: 12,
-      fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-    );
-    final geo = _geometryWarning();
-    return _glass(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            '${_mode == SourceMode.mock ? "模擬更新率" : "更新率"}  ${_fps.toStringAsFixed(1)} FPS',
-            style: style,
-          ),
-          Text(
-            '${_mode == SourceMode.mock ? "模擬耗時" : "推理耗時"}  ${_inferenceMs.toStringAsFixed(1)} ms',
-            style: style,
-          ),
-          Text('檢測框   ${_detections.length}', style: style),
-          if (geo != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: SizedBox(
-                width: 210,
-                child: SelectableText(
-                  geo,
-                  style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                ),
-              ),
-            ),
-          // ---- 诊断计数：这几个数字直接指出链路卡在哪一环 ----
-          // 「分析帧」为 0（红色）说明相机分析回路根本没跑起来；
-          // 「最高分」低于阈值（橙色）说明模型没给出高分，问题在模型或输入；
-          // 「跳过」非空则直接写出被跳过的原因。
-          if (_diagnostics != null) ...<Widget>[
-            Text(
-              '分析幀   ${_diagnostics!.analyzedFrames}',
-              style: style.copyWith(
-                color: _diagnostics!.analyzedFrames == 0
-                    ? Colors.redAccent
-                    : Colors.white,
-              ),
-            ),
-            if (_diagnostics!.analyzeErrors > 0)
-              Text(
-                '分析錯誤 ${_diagnostics!.analyzeErrors}',
-                style: style.copyWith(color: Colors.redAccent),
-              ),
-            Text(
-              '分數     ${_diagnostics!.frameMinScore.toStringAsFixed(2)}'
-              '~${_diagnostics!.frameMaxScore.toStringAsFixed(2)}',
-              style: style.copyWith(
-                // 模型最后一层是 sigmoid，分数必在 [0,1]。超过 1 就是解码错了。
-                color: _diagnostics!.frameMaxScore > 1.0
-                    ? Colors.redAccent
-                    : (_diagnostics!.frameMaxScore >= _threshold
-                          ? Colors.greenAccent
-                          : Colors.orangeAccent),
-              ),
-            ),
-            if (_diagnostics!.invalidDetections > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 200,
-                  child: SelectableText(
-                    // 分类计数：三种原因指向完全不同的故障，只有总数时无法区分。
-                    '無效 ${_diagnostics!.invalidDetections}\n'
-                    '${_invalidReasonText()}\n'
-                    '${_diagnostics!.invalidSample}',
-                    style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                  ),
-                ),
-              ),
-            // 任何诊断都显示时，一并显示解码统计（raw vs decoded 的范围对照）。
-            if (_diagnostics!.decodeStats.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 210,
-                  child: SelectableText(
-                    _diagnostics!.decodeStats,
-                    style: style.copyWith(
-                      color: Colors.lightGreenAccent,
-                      fontSize: 8,
-                    ),
-                  ),
-                ),
-              ),
-            // 输入/输出缓冲的真实内容。只在出现无效检测时显示，避免平时刷屏。
-            if (_diagnostics!.invalidDetections > 0) ...<Widget>[
-              if (_diagnostics!.inputStats.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: SizedBox(
-                    width: 200,
-                    child: SelectableText(
-                      '輸入 ${_diagnostics!.inputStats}',
-                      style: style.copyWith(color: Colors.cyan, fontSize: 9),
-                    ),
-                  ),
-                ),
-              if (_diagnostics!.outputStats.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: SizedBox(
-                    width: 200,
-                    child: SelectableText(
-                      '輸出 ${_diagnostics!.outputStats}',
-                      style: style.copyWith(color: Colors.cyan, fontSize: 9),
-                    ),
-                  ),
-                ),
-            ],
-            // 缓冲指针快照：一直显示。异常发生在推理中途时，
-            // 只有初始化时记下的这份数值还能看。
-            if (_diagnostics!.bufferState.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 200,
-                  child: SelectableText(
-                    _diagnostics!.bufferState,
-                    style: style.copyWith(
-                      color: Colors.cyanAccent,
-                      fontSize: 8,
-                    ),
-                  ),
-                ),
-              ),
-            if (_diagnostics!.analyzeErrors > 0 &&
-                _diagnostics!.analyzeError.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 190,
-                  child: SelectableText(
-                    // 异常的完整类型与消息直接摆在屏幕上。
-                    // 真机上没有 logcat 可用，这行文字是唯一的线索来源。
-                    _diagnostics!.analyzeError,
-                    style: style.copyWith(color: Colors.redAccent, fontSize: 9),
-                  ),
-                ),
-              ),
-            if (_diagnostics!.skippedReason.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 190,
-                  child: SelectableText(
-                    _diagnostics!.skippedReason,
-                    style: style.copyWith(
-                      color: Colors.orangeAccent,
-                      fontSize: 9,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-          Text(
-            '語音     ${_ttsLanguage ?? "尚未就緒"}',
-            style: style.copyWith(
-              color: _speaker.isCantonese
-                  ? Colors.greenAccent
-                  : Colors.orangeAccent,
-            ),
-          ),
-          // 两个阈值分开展示，因为它们管的事不同：
-          // 上面那根滑条决定**画不画**，这一行是**说不说**的下限。
-          // 不写出来，用户会以为「滑条拉低了怎么还不念」是坏了。
-          Text(
-            '播報門檻 ≥ ${_announcer.minSpeakScore.toStringAsFixed(2)}（低分只畫框）',
-            style: style.copyWith(color: Colors.white70),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 显示这一帧的坐标假设。框画偏时**第一眼**要看这里：
-  /// 帧尺寸或旋转角错了，映射必然错，而且不会有任何报错。
-  Widget _fitDebug(DisplayFit fit) {
-    final style = const TextStyle(color: Colors.white70, fontSize: 10);
-    return _glass(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            '幀 ${_frameSize.width.toInt()}x${_frameSize.height.toInt()}',
-            style: style,
-          ),
-          Text('旋轉 $_rotationDegrees°', style: style),
-          Text('scale ${fit.scale.toStringAsFixed(3)}', style: style),
-          Text(
-            '留邊 ${fit.dx.toStringAsFixed(0)},${fit.dy.toStringAsFixed(0)}',
-            style: style,
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 把无效检测的分类计数渲染成一行短文本，例如 `score_out_of_range=8400`。
-  ///
-  /// 单独成方法而不是写成嵌套插值：嵌套引号极易出错，而这里又只是字符串拼接。
-  String _invalidReasonText() {
-    final m = _diagnostics?.invalidByReason ?? const <String, int>{};
-    if (m.isEmpty) return '(未分類)';
-    return m.entries.map((e) => '${e.key}=${e.value}').join(' ');
-  }
-
-  Widget _glass({required Widget child}) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceRaised,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: child,
-    );
   }
 
   // ------------------------------------------------------------- 状态条
 
   Widget _statusBar() {
     final hasError = !_sourceReady && _statusError != null;
-    final color = _sourceReady
-        ? AppColors.success
-        : (hasError ? AppColors.danger : AppColors.warning);
+    final (color, icon, label) = switch ((_sourceReady, hasError)) {
+      (true, _) => (AppColors.success, Icons.check_circle_rounded, '辨識中'),
+      (_, true) => (AppColors.danger, Icons.error_rounded, '需要處理'),
+      _ => (AppColors.warning, Icons.hourglass_top_rounded, '準備中'),
+    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       child: Column(
@@ -972,7 +1512,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    const Text(
+                    const AppText(
                       '即時環境辨識',
                       style: TextStyle(
                         color: AppColors.text,
@@ -981,7 +1521,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
+                    AppText(
                       _mode == SourceMode.camera ? '後置相機・裝置端 AI' : '模擬資料・介面測試',
                       style: const TextStyle(
                         color: AppColors.textMuted,
@@ -1005,18 +1545,10 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Icon(
-                      _sourceReady
-                          ? Icons.check_circle_rounded
-                          : (hasError
-                                ? Icons.error_rounded
-                                : Icons.hourglass_top_rounded),
-                      size: 14,
-                      color: color,
-                    ),
+                    Icon(icon, size: 14, color: color),
                     const SizedBox(width: 5),
-                    Text(
-                      _sourceReady ? '辨識中' : (hasError ? '需要處理' : '準備中'),
+                    AppText(
+                      label,
                       style: TextStyle(
                         color: color,
                         fontSize: 11,
@@ -1031,7 +1563,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           if (!_sourceReady)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(
+              child: AppText(
                 _status,
                 style: TextStyle(color: color, fontSize: 12),
                 softWrap: true,
@@ -1040,7 +1572,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           // 失败原因单独一块，**完整**显示，且长按可复制。
           // 理由：这类错误只在真机上出现，用户没有 logcat 可用；
           // 把完整文本摆在屏幕上、允许复制，比让他去翻日志现实得多。
-          if (!_sourceReady && _statusError != null)
+          if (hasError)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: GestureDetector(
@@ -1049,7 +1581,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                   if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('錯誤詳情已複製'),
+                      content: AppText('錯誤詳情已複製'),
                       duration: Duration(seconds: 2),
                     ),
                   );
@@ -1068,7 +1600,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                       Row(
                         children: <Widget>[
                           Expanded(
-                            child: Text(
+                            child: AppText(
                               '${_source?.displayName ?? "來源"}初始化失敗（長按複製）',
                               style: TextStyle(
                                 color: color,
@@ -1101,155 +1633,35 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
 
   // ------------------------------------------------------------- 控制面板
 
-  Widget _controlPanel({VoidCallback? refresh}) {
+  void _selectModel(bool pilot) {
+    setState(() => _pilotModel = pilot);
+    if (_mode == SourceMode.camera) _switchSource(_mode);
+  }
+
+  void _setDetectionThreshold(double value) {
+    setState(() => _threshold = value);
+    _source?.threshold = value;
+  }
+
+  Widget _controlPanel({required VoidCallback refresh}) {
+    final speechWarning =
+        _ttsError ??
+        (_ttsLanguage != null && !_speaker.isCantonese && !_screenReader
+            ? '目前使用 $_ttsLanguage，並非粵語'
+            : null);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border.all(color: AppColors.border),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    const Icon(
-                      Icons.tune_rounded,
-                      color: AppColors.primary,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '辨識信心門檻',
-                        style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        _threshold.toStringAsFixed(2),
-                        style: const TextStyle(
-                          color: AppColors.primary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Semantics(
-                  label: '辨識信心門檻',
-                  value: _threshold.toStringAsFixed(2),
-                  child: Slider(
-                    key: const ValueKey<String>('detection-threshold'),
-                    value: _threshold,
-                    min: 0.05,
-                    max: 0.95,
-                    divisions: 18,
-                    label: _threshold.toStringAsFixed(2),
-                    onChanged: (v) {
-                      setState(() => _threshold = v);
-                      _source?.threshold = v;
-                      refresh?.call();
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          _glass(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  '語音播報門檻 · ${widget.settings.speakThreshold.toStringAsFixed(2)}',
-                  style: const TextStyle(
-                    color: AppColors.text,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '較低會播報更多物件；較高會減少播報。物件亦須達到上方辨識門檻。',
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-                ),
-                Slider(
-                  key: const ValueKey<String>('speech-threshold'),
-                  semanticFormatterCallback: (v) =>
-                      '語音播報門檻 ${(v * 100).round()}%',
-                  value: widget.settings.speakThreshold,
-                  min: 0.05,
-                  max: 0.95,
-                  divisions: 18,
-                  label: widget.settings.speakThreshold.toStringAsFixed(2),
-                  onChanged: (value) {
-                    _stopSpeech();
-                    unawaited(widget.settings.setSpeakThreshold(value));
-                    refresh?.call();
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: SegmentedButton<SourceMode>(
-                  showSelectedIcon: false,
-                  segments: <ButtonSegment<SourceMode>>[
-                    ButtonSegment<SourceMode>(
-                      value: SourceMode.camera,
-                      label: Text('相機'),
-                      icon: Icon(Icons.photo_camera, size: 16),
-                    ),
-                    ButtonSegment<SourceMode>(
-                      value: SourceMode.mock,
-                      label: Text('模擬資料'),
-                      icon: Icon(Icons.grid_on, size: 16),
-                    ),
-                  ],
-                  selected: <SourceMode>{_mode},
-                  onSelectionChanged: (s) async {
-                    // 不再按种类写两个分支去调各自的启动函数：
-                    // 切换来源统一走 _switchSource，它内部同等地处理
-                    // 「停旧的、起新的、重接流与诊断」。
-                    if (s.first == _mode) return;
-                    await _switchSource(s.first);
-                    refresh?.call();
-                  },
-                ),
-              ),
-            ],
-          ),
+          if (widget.developerControls) ..._developerSettings(refresh),
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
               Expanded(
                 child: _controlToggle(
                   tooltip: _speakEnabled ? '關閉播報' : '開啟播報',
-                  label: '粵語播報',
+                  label: '自動播報',
                   icon: _speakEnabled
                       ? Icons.volume_up_rounded
                       : Icons.volume_off_rounded,
@@ -1257,7 +1669,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                   onTap: () {
                     setState(() => _speakEnabled = !_speakEnabled);
                     if (!_speakEnabled) _stopSpeech();
-                    refresh?.call();
+                    refresh();
                   },
                 ),
               ),
@@ -1272,78 +1684,23 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                   enabled: _showLabels,
                   onTap: () {
                     setState(() => _showLabels = !_showLabels);
-                    refresh?.call();
+                    refresh();
                   },
                 ),
               ),
             ],
           ),
-          if (_ttsError != null)
+          if (speechWarning != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                _ttsError!,
-                style: const TextStyle(color: AppColors.warning, fontSize: 12),
-              ),
-            )
-          else if (_ttsLanguage != null && !_speaker.isCantonese)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                '目前使用 $_ttsLanguage，並非粵語',
+              child: AppText(
+                speechWarning,
                 style: const TextStyle(color: AppColors.warning, fontSize: 12),
               ),
             ),
-          if (_announcer.history.isNotEmpty) _announceLog(),
+
           const SizedBox(height: 8),
-          Theme(
-            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-            child: ExpansionTile(
-              key: const PageStorageKey<String>('technical-details'),
-              tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-              childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-              collapsedBackgroundColor: AppColors.surface,
-              backgroundColor: AppColors.surface,
-              collapsedShape: RoundedRectangleBorder(
-                side: const BorderSide(color: AppColors.border),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              shape: RoundedRectangleBorder(
-                side: const BorderSide(color: AppColors.border),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              leading: const Icon(
-                Icons.developer_mode_rounded,
-                color: AppColors.textMuted,
-              ),
-              title: const Text(
-                '技術資料',
-                style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              subtitle: const Text(
-                '答辯及問題診斷使用',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 11),
-              ),
-              children: <Widget>[
-                _perfPanel(),
-                if (!_isIOS)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: _fitDebug(
-                      _lastFit ??
-                          DisplayFit.contain(
-                            frame: _frameSize,
-                            view: _frameSize,
-                          ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          if (widget.developerControls) _technicalDetails(),
         ],
       ),
     );
@@ -1359,7 +1716,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
     return Semantics(
       button: true,
       toggled: enabled,
-      label: label,
+      label: context.tr(label),
       child: Tooltip(
         message: tooltip,
         child: Material(
@@ -1376,7 +1733,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
           child: InkWell(
             onTap: onTap,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 54),
+              constraints: const BoxConstraints(minHeight: 56),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
@@ -1389,7 +1746,7 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 8),
                     Flexible(
-                      child: Text(
+                      child: AppText(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1408,33 +1765,6 @@ class _DemoPageState extends State<DemoPage> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  /// 播报决策日志。展示「为什么播/为什么跳过」，
-  /// 是两级防抖真的在工作的直接证据。
-  Widget _announceLog() {
-    final recent = _announcer.history.reversed.take(3).toList();
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          for (final a in recent)
-            Text(
-              '${a.at.hour.toString().padLeft(2, '0')}:'
-              '${a.at.minute.toString().padLeft(2, '0')}:'
-              '${a.at.second.toString().padLeft(2, '0')}  '
-              '${a.label.nameZh}  ${a.reason}',
-              style: TextStyle(
-                fontSize: 11,
-                color: a.reason.contains('跳過')
-                    ? Colors.white38
-                    : Colors.greenAccent,
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -1489,8 +1819,8 @@ class _LiveControlsSheetState extends State<_LiveControlsSheet> {
                 ),
                 const SizedBox(width: 10),
                 const Expanded(
-                  child: Text(
-                    '辨識控制',
+                  child: AppText(
+                    '更多操作',
                     style: TextStyle(
                       color: AppColors.text,
                       fontSize: 20,
@@ -1499,7 +1829,11 @@ class _LiveControlsSheetState extends State<_LiveControlsSheet> {
                   ),
                 ),
                 IconButton(
-                  tooltip: '關閉辨識設定',
+                  tooltip: context.tr('關閉更多操作'),
+                  constraints: const BoxConstraints(
+                    minWidth: 56,
+                    minHeight: 56,
+                  ),
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -1573,4 +1907,40 @@ class _GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _CantoneseSceneSpeaker implements Speaker {
+  _CantoneseSceneSpeaker(
+    this.coordinator,
+    this.available,
+    this.isCurrent,
+    this.onEvent,
+  );
+  final SpeechCoordinator coordinator;
+  final bool Function() available;
+  final bool Function(String) isCurrent;
+  final void Function(SceneSpeechEvent) onEvent;
+  @override
+  Future<void> speak(String text) async {
+    if (!available()) throw const SceneFailure('speech-unavailable');
+    if (coordinator.owner == SpeechChannel.scene) {
+      await coordinator.channel(SpeechChannel.scene).stop();
+    }
+    await coordinator.speakScene(
+      text,
+      isCurrent: () => isCurrent(text),
+      onEvent: (event) {
+        if (isCurrent(text)) onEvent(event);
+      },
+    );
+  }
+
+  @override
+  Future<void> stop() async {
+    await coordinator.channel(SpeechChannel.scene).stop();
+    await coordinator.stopOwned(SpeechChannel.sceneStatus);
+  }
+
+  @override
+  Future<List<String>> languages() => coordinator.output.languages();
 }
