@@ -26,6 +26,16 @@ typedef MallCue = ({
   MallSide? side,
 });
 
+/// Emitted for a single `observe()` call when a landmark view is positively
+/// confirmed (anchor, lift exit, door arrival, or approach). Cleared at the
+/// start of every `observe()` call and on invalidation.
+typedef MallConfirmationEvent = ({
+  String viewId,
+  double distance,
+  String? completedSegmentId,
+  int? segmentSteps,
+});
+
 class MallObservation {
   const MallObservation({
     required this.sequence,
@@ -110,6 +120,8 @@ class MallNavigation {
   bool _atDoor = false;
   int? _doorSteps;
   List<MallSegment>? _plan;
+  MallConfirmationEvent? _lastConfirmation;
+  MallConfirmationEvent? get lastConfirmation => _lastConfirmation;
   late MallCue _cue;
   MallCue get cue => _cue;
 
@@ -162,6 +174,7 @@ class MallNavigation {
   }
 
   void observe(MallObservation frame, {required Duration now}) {
+    _lastConfirmation = null;
     tick(now);
     final lastFrame = _lastFrameAt;
     if (_ended ||
@@ -338,12 +351,31 @@ class MallNavigation {
     _clearApproach();
     _signCandidate = null;
     final recovered = _requiresAnchor && _incomingId != null;
+    final priorSteps = _anchorSteps;
     _incomingId = anchor;
     _anchorSteps = frame.walkingSteps;
     _lastSeenAt = frame.capturedAt;
     _requiresAnchor = false;
     _anchorCandidateAt = null;
     _plan = _map.route(anchor, shopId);
+    final viewId = _map.anchorView(anchor);
+    final dist = viewId == null ? null : frame.distances[viewId];
+    if (viewId != null && dist != null && dist.isFinite) {
+      final isSegment = _map.segments.containsKey(anchor);
+      final deltaSteps =
+          (isSegment &&
+              priorSteps != null &&
+              frame.walkingSteps != null &&
+              frame.walkingSteps! > priorSteps)
+          ? frame.walkingSteps! - priorSteps
+          : null;
+      _lastConfirmation = (
+        viewId: viewId,
+        distance: dist,
+        completedSegmentId: isSegment ? anchor : null,
+        segmentSteps: deltaSteps,
+      );
+    }
     if (side != null) {
       _atDoor = true;
       _doorSteps = frame.walkingSteps;
@@ -408,6 +440,15 @@ class MallNavigation {
     // Repeated matches at the same view cannot create or extend a preview
     // just because the step count has changed.
     if (!differentView || _requiresAnchor) return;
+    final approachDist = frame.distances[edge.approachViewId];
+    if (approachDist != null && approachDist.isFinite) {
+      _lastConfirmation = (
+        viewId: edge.approachViewId,
+        distance: approachDist,
+        completedSegmentId: null,
+        segmentSteps: null,
+      );
+    }
     final approachesPlanned = _plan?.firstOrNull?.id == edge.id;
     final moved = _motionSince(_anchorSteps, frame.walkingSteps);
     final upcoming = (_plan?.length ?? 0) > 1 ? _plan![1] : null;
@@ -538,6 +579,7 @@ class MallNavigation {
     _atDoor = false;
     _visibleSign = null;
     _signCandidate = null;
+    _lastConfirmation = null;
     _clearApproach();
   }
 
